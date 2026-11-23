@@ -38,11 +38,9 @@ def get_forecast_performance_data():
         if forecast_horizon.lower() == 'd+2':
             met_table   = 'public."meteologica_forecast_d+2"'
             model_table = 'public.model_forecast_sfc'
-            cemre_table = 'public."cemre_ptf_d+2"'
         else:
             met_table   = 'public.meteologica_forecast'
             model_table = 'public.model_forecast_ptf'
-            cemre_table = 'public."cemre_ptf_d+1"'
 
         def _parse_dates(df):
             if not pd.api.types.is_datetime64_any_dtype(df['date']):
@@ -94,22 +92,14 @@ def get_forecast_performance_data():
                         model_forecast = model_forecast[['date', num_cols[0]]].rename(
                             columns={num_cols[0]: 'best_price'})
 
-            cemre_forecast = pd.read_sql(text(
-                f"SELECT date, forecasted_price AS cemre_forecast FROM {cemre_table}"
-                f" WHERE date >= :start_dt AND date <= :end_dt"
-            ), con=conn, params=sq)
-
         ptf_df              = _parse_dates(ptf_df)
         meteologica_forecast = _parse_dates(meteologica_forecast)
         model_forecast      = _parse_dates(model_forecast) if not model_forecast.empty else model_forecast
-        cemre_forecast      = _parse_dates(cemre_forecast) if not cemre_forecast.empty else cemre_forecast
 
         ptf_df['actual_price'] = ptf_df['actual_price'].apply(lambda x: 1 if x <= 0 else x)
 
         price_df = pd.merge(ptf_df, meteologica_forecast, on='date', how='outer').sort_values(by='date')
         price_df = pd.merge(price_df, model_forecast, on='date', how='left')
-        if not cemre_forecast.empty:
-            price_df = pd.merge(price_df, cemre_forecast, on='date', how='left')
         
         # Remove rows with missing actual prices for evaluation
         evaluation_df = price_df.dropna(subset=['actual_price']).copy()
@@ -154,7 +144,6 @@ def get_forecast_performance_data():
             'meteologica_avg': evaluation_df['meteologica_avg'].fillna(0).tolist(),
             'meteologica_max': evaluation_df['meteologica_max'].fillna(0).tolist(),
             'model_forecast': evaluation_df['best_price'].fillna(0).tolist() if 'best_price' in evaluation_df.columns else [],
-            'cemre_forecast': evaluation_df['cemre_forecast'].fillna(0).tolist() if 'cemre_forecast' in evaluation_df.columns else [],
             'period_info': period_info,
             'data_points': len(evaluation_df),
             'forecast_horizon': forecast_horizon
@@ -171,7 +160,6 @@ def get_forecast_performance_data():
                 ('meteologica_avg', 'Meteologica Avg'),
                 ('meteologica_max', 'Meteologica Max'),
                 ('best_price', 'Model Forecast'),
-                ('cemre_forecast', 'Cemre Forecast'),
                 # Add new models here - format: ('column_name', 'Display Name')
                 # Example: ('xgboost_price', 'XGBoost Model'),
                 # Example: ('prophet_price', 'Prophet Model'),
@@ -227,11 +215,9 @@ def download_forecast_performance_excel():
         if forecast_horizon.lower() == 'd+2':
             met_table   = 'public."meteologica_forecast_d+2"'
             model_table = 'public.model_forecast_sfc'
-            cemre_table = 'public."cemre_ptf_d+2"'
         else:
             met_table   = 'public.meteologica_forecast'
             model_table = 'public.model_forecast_ptf'
-            cemre_table = 'public."cemre_ptf_d+1"'
 
         def _parse_dates(df):
             if not df.empty and not pd.api.types.is_datetime64_any_dtype(df['date']):
@@ -278,22 +264,14 @@ def download_forecast_performance_excel():
                     model_forecast = model_forecast[['date', price_cols[0]]].rename(
                         columns={price_cols[0]: 'best_price'})
 
-            cemre_forecast = pd.read_sql(text(
-                f"SELECT date, forecasted_price AS cemre_forecast FROM {cemre_table}"
-                f" WHERE date >= :start_dt AND date <= :end_dt"
-            ), con=conn, params=sq)
-
         ptf_df              = _parse_dates(ptf_df)
         meteologica_forecast = _parse_dates(meteologica_forecast)
         model_forecast      = _parse_dates(model_forecast)
-        cemre_forecast      = _parse_dates(cemre_forecast)
 
         ptf_df['actual_price'] = ptf_df['actual_price'].apply(lambda x: 1 if x <= 0 else x)
 
         price_df = pd.merge(ptf_df, meteologica_forecast, on='date', how='outer').sort_values(by='date')
         price_df = pd.merge(price_df, model_forecast, on='date', how='left')
-        if not cemre_forecast.empty:
-            price_df = pd.merge(price_df, cemre_forecast, on='date', how='left')
 
         # Prepare data for Excel
         evaluation_df = price_df.dropna(subset=['actual_price']).copy()
@@ -316,7 +294,7 @@ def download_forecast_performance_excel():
         
         # Write headers
         headers = ['Date', 'Realized Price (TL/MWh)', 'Meteologica Min', 'Meteologica Avg', 
-                   'Meteologica Max', 'Model Forecast', 'Cemre Forecast']
+                   'Meteologica Max', 'Model Forecast']
         
         for col_num, header in enumerate(headers, 1):
             cell = ws.cell(row=1, column=col_num, value=header)
@@ -333,7 +311,6 @@ def download_forecast_performance_excel():
             ws.cell(row=row_num, column=4, value=round(row_data.meteologica_avg, 2) if pd.notna(row_data.meteologica_avg) else 0).border = border
             ws.cell(row=row_num, column=5, value=round(row_data.meteologica_max, 2) if pd.notna(row_data.meteologica_max) else 0).border = border
             ws.cell(row=row_num, column=6, value=round(row_data.best_price, 2) if 'best_price' in evaluation_df.columns and pd.notna(row_data.best_price) else 0).border = border
-            ws.cell(row=row_num, column=7, value=round(row_data.cemre_forecast, 2) if 'cemre_forecast' in evaluation_df.columns and pd.notna(row_data.cemre_forecast) else 0).border = border
         
         # Auto-adjust column widths
         for col_num in range(1, len(headers) + 1):

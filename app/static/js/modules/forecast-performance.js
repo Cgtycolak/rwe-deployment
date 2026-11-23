@@ -220,10 +220,6 @@ export const forecastPerformance = {
             traces.push({ name: 'Our model', x, y: data.model_forecast, type: 'scatter', mode: 'lines',
                           line: { color: SERIES.actual, width: 1.8 }, hovertemplate: price('Our model') });
         }
-        if (has(data.cemre_forecast)) {
-            traces.push({ name: 'Cemre', x, y: data.cemre_forecast, type: 'scatter', mode: 'lines',
-                          line: { color: '#5E8C3A', width: 1.6, dash: 'dash' }, hovertemplate: price('Cemre') });
-        }
         // Realised price last, so it is drawn on top of everything it is judged against
         traces.push({ name: 'Realised price', x, y: data.actual_price, type: 'scatter', mode: 'lines',
                       line: { color: SERIES.capacity, width: 2.4 }, hovertemplate: price('Realised price') });
@@ -245,8 +241,8 @@ export const forecastPerformance = {
         const table = document.getElementById('performance_metrics_table');
         if (!table) return;
 
-        const names = ['Model Forecast', 'Cemre Forecast', 'Meteologica Avg', 'Meteologica Min', 'Meteologica Max'];
-        const labels = { 'Model Forecast': 'Our model', 'Cemre Forecast': 'Cemre', 'Meteologica Avg': 'Meteologica average',
+        const names = ['Model Forecast', 'Meteologica Avg', 'Meteologica Min', 'Meteologica Max'];
+        const labels = { 'Model Forecast': 'Our model', 'Meteologica Avg': 'Meteologica average',
                          'Meteologica Min': 'Meteologica min', 'Meteologica Max': 'Meteologica max' };
         const rows = names.filter((n) => metrics[n]).map((n) => ({ name: labels[n], ...metrics[n] }));
         if (!rows.length) {
