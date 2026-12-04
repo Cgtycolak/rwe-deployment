@@ -9,6 +9,7 @@ from .market import market_bp
 from .merit_order import merit_order_bp
 from .pages import pages_bp
 from .plan_vs_realtime import plan_vs_realtime_bp
+from .ptf_shadow import ptf_shadow_bp
 from .realtime_generation import realtime_generation_bp
 
 BLUEPRINTS = (
@@ -22,6 +23,7 @@ BLUEPRINTS = (
     hydro_map_bp,
     forecast_performance_bp,
     forecasting_bp,
+    ptf_shadow_bp,
 )
 
 

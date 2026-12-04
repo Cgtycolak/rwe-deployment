@@ -1,0 +1,57 @@
+"""Shared constants for the PTF model. Nothing here is imported by the Flask app."""
+import os
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+DATA = Path(os.getenv('PTF_MODEL_DATA', ROOT / 'data'))
+RAW_XTRADERS = DATA / 'raw' / 'xtraders'
+# Parsed month archives, one parquet per content and month (the live job keeps only these)
+VINTAGES = DATA / 'vintages'
+# Single issues the live job saved from the latest-issue endpoint, for months whose
+# archive Meteologica has not published yet
+LIVE_ISSUES = DATA / 'live_issues'
+ENV_FILE = ROOT.parent / '.env'
+
+# Meteologica xTraders contents used by the first version (all hourly, Turkey total)
+XTRADERS_CONTENTS = {
+    'demand': 1455,
+    'wind': 1446,
+    'pv_licensed': 1429,
+    'pv_unlicensed': 1430,
+    'hydro_dam': 1459,
+    'hydro_ror': 1463,
+    'price_meteo': 4687,
+}
+
+# The first issues needed are the ones made on 2022-12-31 for 2023-01-01
+HISTORY_START = (2022, 12)
+
+# Every input for delivery day D is limited to what was issued before this hour
+# on D-1, Istanbul time. 10:00 is the official run, 07:00 the early one.
+CUTOFF_HOURS = (7, 10)
+OFFICIAL_CUTOFF = 10
+
+# Maximum settlement price in force, TL/MWh, as (first delivery day, cap).
+# Read off epias.ptf: the days PTF first cleared at each new limit. Early 2023
+# limits were set month by month. Add a row when EPDK changes the limit; the
+# daily job flags any PTF above the cap it knows.
+PRICE_CAPS = [
+    ('2023-01-01', 4200),
+    ('2023-02-01', 3650),
+    ('2023-03-01', 3050),
+    ('2023-04-01', 2600),
+    ('2023-07-01', 2700),
+    ('2024-07-01', 3000),
+    ('2025-04-05', 3400),
+    ('2026-04-04', 4500),
+]
+
+# Turkey has been on UTC+3 all year since September 2016, so every timestamp in
+# this package is naive Istanbul wall-clock time, and UTC converts with +3 h.
+UTC_OFFSET_HOURS = 3
+
+# Energy in 1000 Sm3 of pipeline gas, MWh, from BOTAS's reference gross calorific
+# value of 9155 kcal/Sm3. Only scales a feature, so the exact figure is not critical.
+GAS_MWH_PER_1000SM3 = 10.64
+# Efficiency of the gas plant assumed to set the price, for the marginal-cost feature
+CCGT_EFFICIENCY = 0.52

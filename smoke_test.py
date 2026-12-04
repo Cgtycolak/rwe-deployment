@@ -127,6 +127,10 @@ def main():
         ("forecast-perf d+1",           "GET",  "/forecast-performance-data",    {"params": {"horizon": "d+1", "period": "7"}}),
         ("forecast-perf d+2",           "GET",  "/forecast-performance-data",    {"params": {"horizon": "d+2", "period": "7"}}),
 
+        # --- PTF shadow scoreboard (hidden page) ---
+        ("ptf-shadow page",             "GET",  "/shadow/ptf",                   {}),
+        ("ptf-shadow data",             "GET",  "/shadow/ptf/data",              {"params": {"days": "14"}}),
+
         # --- Merit order ---
         ("merit-order-failure-data",    "GET",  "/merit-order-failure-data",     {"params": {"gen_date": gen_date, "pred_date": pred_date}}),
         ("merit-order-aic-data",        "GET",  "/merit-order-aic-data",         {"params": {"gen_date": gen_date, "pred_date": pred_date}}),

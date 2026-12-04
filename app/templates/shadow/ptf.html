@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>PTF shadow scoreboard - RWE Dashboard</title>
+    <link rel="preload" href="{{ url_for('static', filename='fonts/rwe-sans-web/RWE Sans Web.woff2') }}" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/base.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/dashboard.css') }}">
+</head>
+<body class="standalone-page">
+    <main class="standalone-main">
+        <div id="alert_messages" class="app-messages" aria-live="polite"></div>
+
+        <header class="page-head">
+            <a class="back-link" href="{{ url_for('pages.index') }}">Back to the dashboard</a>
+            <h2>PTF model: shadow scoreboard</h2>
+            <p>The new D+1 PTF model's official 10:00 forecast against "Our model" and Meteologica,
+               scored on the hours all three have. Not shown anywhere else on the dashboard until
+               the promotion rule is met.</p>
+        </header>
+
+        <div class="toolbar">
+            <div class="field">
+                <span class="field-label">Period</span>
+                <div class="segmented" id="shadow-period" role="group" aria-label="Period">
+                    <button type="button" data-days="14" aria-pressed="true">Last 14 days</button>
+                    <button type="button" data-days="30" aria-pressed="false">Last 30 days</button>
+                    <button type="button" data-days="90" aria-pressed="false">Last 90 days</button>
+                </div>
+            </div>
+        </div>
+
+        <section aria-labelledby="shadow-promotion-title">
+            <h3 id="shadow-promotion-title" class="section-title">Promotion rule</h3>
+            <p class="shadow-rule">14 live days, lower WMAPE than "Our model", and better on at least 9 of the 14 days.
+               Scored from 5 December 2026; the 4 December forecast was issued with a since-fixed input bug.</p>
+            <dl class="stat-row" id="shadow-stats"></dl>
+        </section>
+
+        <section aria-labelledby="shadow-chart-title">
+            <h3 id="shadow-chart-title" class="section-title">Hourly forecasts and actual PTF</h3>
+            <div id="shadow-chart" class="shadow-chart">
+                <div class="placeholder-note"><p>Loading...</p></div>
+            </div>
+        </section>
+
+        <section aria-labelledby="shadow-daily-title">
+            <h3 id="shadow-daily-title" class="section-title">Day by day (MAE, TL/MWh)</h3>
+            <div class="mini-table-scroll">
+                <table class="mini-table" id="shadow-daily"></table>
+            </div>
+        </section>
+
+        <section aria-labelledby="shadow-runs-title">
+            <h3 id="shadow-runs-title" class="section-title">Recent runs</h3>
+            <div class="mini-table-scroll">
+                <table class="mini-table" id="shadow-runs"></table>
+            </div>
+        </section>
+    </main>
+
+    <script id="endpoints-data" type="application/json">{{ {'data': url_for('ptf_shadow.data')}|tojson }}</script>
+    <script src="{{ url_for('static', filename='js/plotly-loader.js') }}"></script>
+    <script type="module" src="{{ url_for('static', filename='js/modules/ptf-shadow.js') }}"></script>
+</body>
+</html>

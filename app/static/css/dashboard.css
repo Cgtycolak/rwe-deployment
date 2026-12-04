@@ -1697,3 +1697,47 @@ span.flatpickr-weekday {
   padding-right: 32px;
   cursor: pointer;
 }
+
+/* ---------- PTF shadow scoreboard (templates/shadow/ptf.html, no sidebar) ---------- */
+
+.standalone-main {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: var(--sp-5);
+}
+
+.standalone-main section {
+  margin-bottom: var(--sp-6);
+}
+
+.standalone-main .section-title {
+  margin: 0 0 var(--sp-3);
+  font-size: var(--fs-md);
+}
+
+.back-link {
+  display: inline-block;
+  margin-bottom: var(--sp-3);
+  font-size: var(--fs-sm);
+  color: var(--accent);
+}
+
+.shadow-rule {
+  margin: 0 0 var(--sp-3);
+  font-size: var(--fs-sm);
+  color: var(--text-muted);
+}
+
+.shadow-chart {
+  min-height: 420px;
+  padding: var(--sp-3);
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+}
+
+@media (max-width: 600px) {
+  .standalone-main {
+    padding: var(--sp-4);
+  }
+}

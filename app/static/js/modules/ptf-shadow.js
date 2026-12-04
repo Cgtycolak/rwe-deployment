@@ -1,0 +1,130 @@
+// Shadow scoreboard for the new PTF model (templates/shadow/ptf.html).
+// Standalone page: not started by app.js and not part of the hash router.
+import { baseLayout, PLOT_CONFIG, mw } from '../utils/plot-theme.js';
+
+const COLORS = {
+    actual: '#1B2B3A',   // ink
+    model: '#1F5F99',    // accent
+    band: 'rgba(31, 95, 153, 0.14)',
+    ours: '#C2702E',     // amber
+    meteo: '#3E9C8F',    // teal
+};
+
+const endpoints = JSON.parse(document.getElementById('endpoints-data').textContent);
+const fmtPct = (v) => (v == null ? '–' : `${v.toFixed(1)}%`);
+const fmtTl = (v) => (v == null ? '–' : mw.format(v));
+
+function el(tag, text, className) {
+    const node = document.createElement(tag);
+    if (text != null) node.textContent = text;
+    if (className) node.className = className;
+    return node;
+}
+
+function stat(label, value, className) {
+    const box = document.createElement('div');
+    box.append(el('dt', label), el('dd', value, className));
+    return box;
+}
+
+function renderStats(data) {
+    const row = document.getElementById('shadow-stats');
+    row.replaceChildren();
+    const s = data.summary;
+    const p = data.promotion;
+    if (!p) {
+        row.append(stat('Live days scored', '0'));
+        return;
+    }
+    const better = s.new.wmape < s.ours.wmape;
+    row.append(
+        stat('Live days scored', `${p.days} / ${p.needed_days}`),
+        stat('Days better than "Our model"', `${p.wins} / ${p.days}`, p.wins >= p.needed_wins ? 'up' : ''),
+        stat('WMAPE new model', fmtPct(s.new.wmape), better ? 'up' : 'down'),
+        stat('WMAPE "Our model"', fmtPct(s.ours.wmape)),
+        stat('WMAPE Meteologica', fmtPct(s.meteo.wmape)),
+        stat('P10-P90 band holds actual', fmtPct(s.new.coverage)),
+        stat('Promotion rule', p.met ? 'Met' : 'Not yet', p.met ? 'up' : ''),
+    );
+}
+
+function renderChart(data) {
+    const box = document.getElementById('shadow-chart');
+    const h = data.hourly;
+    if (!h.time.length) {
+        box.replaceChildren(el('div', null, 'placeholder-note'));
+        box.firstChild.append(el('p', 'No live forecasts yet. The first one is written at about 09:55 for the next day.'));
+        return;
+    }
+    box.replaceChildren();
+    const traces = [
+        { name: 'P10', x: h.time, y: h.p10, mode: 'lines', line: { width: 0 }, showlegend: false, hoverinfo: 'skip' },
+        { name: 'P10-P90', x: h.time, y: h.p90, mode: 'lines', line: { width: 0 }, fill: 'tonexty',
+          fillcolor: COLORS.band, hoverinfo: 'skip' },
+        { name: 'New model', x: h.time, y: h.p50, mode: 'lines', line: { color: COLORS.model, width: 2 } },
+        { name: '"Our model"', x: h.time, y: h.ours, mode: 'lines', line: { color: COLORS.ours, width: 1.4 } },
+        { name: 'Meteologica', x: h.time, y: h.meteo, mode: 'lines', line: { color: COLORS.meteo, width: 1.4, dash: 'dot' } },
+        { name: 'Actual PTF', x: h.time, y: h.actual, mode: 'lines', line: { color: COLORS.actual, width: 2 } },
+    ].map((t) => ({ type: 'scatter', hovertemplate: '%{y:,.0f} TL', ...t }));
+    Plotly.react(box, traces, baseLayout({ height: 420, yaxis: { ...baseLayout().yaxis, title: 'TL/MWh', rangemode: 'tozero' } }),
+        PLOT_CONFIG);
+}
+
+function table(id, head, rows) {
+    const t = document.getElementById(id);
+    const thead = el('thead');
+    const tr = el('tr');
+    head.forEach((c) => tr.append(el('th', c)));
+    thead.append(tr);
+    const tbody = el('tbody');
+    rows.forEach((cells) => {
+        const r = el('tr');
+        cells.forEach((c) => r.append(el('td', c)));
+        tbody.append(r);
+    });
+    t.replaceChildren(thead, tbody);
+}
+
+function renderDaily(data) {
+    const rows = [...data.daily].reverse().map((d) => [
+        d.day, fmtTl(d.mae_new), fmtTl(d.mae_ours), fmtTl(d.mae_meteo), d.won ? 'New' : '"Our model"',
+        [d.degraded ? 'degraded inputs' : '', d.fallback ? 'fallback model' : ''].filter(Boolean).join(', ') || '–',
+    ]);
+    table('shadow-daily', ['Day', 'New', '"Our model"', 'Meteologica', 'Better', 'Notes'],
+        rows.length ? rows : [['No scored days yet', '', '', '', '', '']]);
+}
+
+function renderRuns(data) {
+    const rows = data.runs.map((r) => [
+        r.started_at, r.delivery_day, `${String(r.cutoff_hour).padStart(2, '0')}:00`, r.status,
+        r.ours_present == null ? '–' : (r.ours_present ? 'yes' : 'no'), r.notes || '–',
+    ]);
+    table('shadow-runs', ['Started', 'Delivery day', 'Cut-off', 'Status', '"Our model" already stored', 'Notes'],
+        rows.length ? rows : [['No runs yet', '', '', '', '', '']]);
+}
+
+async function load(days) {
+    const box = document.getElementById('shadow-chart');
+    try {
+        const res = await fetch(`${endpoints.data}?days=${days}`, { credentials: 'same-origin' });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        renderStats(data);
+        renderChart(data);
+        renderDaily(data);
+        renderRuns(data);
+    } catch (err) {
+        console.error(err);
+        box.replaceChildren(el('div', null, 'placeholder-note is-error'));
+        box.firstChild.append(el('p', 'The scoreboard could not be loaded. Reload the page to try again.'));
+    }
+}
+
+document.getElementById('shadow-period').addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-days]');
+    if (!btn) return;
+    btn.parentElement.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b === btn)));
+    load(Number(btn.dataset.days));
+});
+
+load(14);

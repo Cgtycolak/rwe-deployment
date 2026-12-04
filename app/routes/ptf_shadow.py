@@ -1,0 +1,147 @@
+"""Private scoreboard for the shadow PTF model (ptf_model/, run on Modal).
+
+Not in nav.py: reachable only by URL, behind the login. It compares the model's
+official 10:00 forecasts with "Our model" (public.model_forecast_ptf) and
+Meteologica (public.meteologica_forecast) on the hours all three have, using the
+Forecast Performance tab's WMAPE (actual prices at or below 0 count as 1).
+"""
+from datetime import timedelta
+
+import numpy as np
+import pandas as pd
+from flask import Blueprint, current_app, jsonify, render_template, request
+from sqlalchemy import text
+
+from ..database.config import db
+from ..database.supabase import get_supabase_engine
+from ..functions import login_required
+from .common import api_error
+
+ptf_shadow_bp = Blueprint('ptf_shadow', __name__)
+
+# Promotion rule agreed before the shadow started
+PROMOTION_DAYS = 14
+PROMOTION_WINS = 9
+# First delivery day forecast by the fixed job. The 2026-12-04 rows were issued with
+# empty price-history inputs (a feature-building bug fixed on 2026-12-03); they stay
+# in the table as issued but are not scored.
+SHADOW_START = pd.Timestamp('2026-12-05')
+
+
+@ptf_shadow_bp.route('/shadow/ptf')
+@login_required
+def page():
+    return render_template('shadow/ptf.html')
+
+
+def _wmape(actual, forecast):
+    a = np.where(actual <= 0, 1.0, actual)
+    return float(np.abs(a - forecast).sum() / np.abs(a).sum() * 100)
+
+
+def _metrics(df, col, lo=None, hi=None):
+    a, f = df['actual'].to_numpy(), df[col].to_numpy()
+    out = {'wmape': _wmape(a, f), 'mae': float(np.abs(a - f).mean()),
+           'rmse': float(np.sqrt(((a - f) ** 2).mean()))}
+    if lo is not None:
+        inside = (a >= df[lo].to_numpy() - 0.5) & (a <= df[hi].to_numpy() + 0.5)
+        out['coverage'] = float(inside.mean() * 100)
+    return out
+
+
+def _shadow_rows(start, end):
+    """Official live forecasts at the 10:00 cut-off for delivery hours in [start, end)."""
+    with db.engine.connect() as c:
+        exists = c.execute(text("SELECT to_regclass('public.ptf_shadow_forecast') IS NOT NULL")).scalar()
+        if not exists:
+            return pd.DataFrame(columns=['time', 'p10', 'p50', 'p90', 'degraded', 'model'])
+        return pd.read_sql(text("""
+            SELECT target_time AS time, p10, p50, p90, degraded, model
+            FROM ptf_shadow_forecast
+            WHERE cutoff_hour = 10 AND official AND source = 'live'
+              AND target_time >= :start AND target_time < :end
+            ORDER BY target_time"""), c, params={'start': start, 'end': end})
+
+
+def _runs(limit=14):
+    with db.engine.connect() as c:
+        exists = c.execute(text("SELECT to_regclass('public.ptf_shadow_run') IS NOT NULL")).scalar()
+        if not exists:
+            return []
+        rows = c.execute(text("""
+            SELECT started_at, delivery_day, cutoff_hour, status, official_model, ours_present,
+                   duration_s, notes
+            FROM ptf_shadow_run ORDER BY started_at DESC LIMIT :n"""), {'n': limit}).mappings().all()
+    return [{**r, 'started_at': r['started_at'].strftime('%Y-%m-%d %H:%M'),
+             'delivery_day': r['delivery_day'].isoformat(),
+             'notes': (r['notes'] or '')[:300]} for r in rows]
+
+
+def _benchmarks(start, end):
+    with get_supabase_engine().connect() as c:
+        params = {'start': start, 'end': end}
+        actual = pd.read_sql(text('SELECT date AS time, price AS actual FROM epias.ptf '
+                                  'WHERE date >= :start AND date < :end'), c, params=params)
+        ours = pd.read_sql(text('SELECT date AS time, best_price AS ours FROM public.model_forecast_ptf '
+                                'WHERE date >= :start AND date < :end'), c, params=params)
+        meteo = pd.read_sql(text('SELECT date AS time, avg_price AS meteo FROM public.meteologica_forecast '
+                                 'WHERE date >= :start AND date < :end'), c, params=params)
+    for df in (actual, ours, meteo):
+        df['time'] = pd.to_datetime(df['time'])
+    return actual, ours, meteo
+
+
+@ptf_shadow_bp.route('/shadow/ptf/data')
+@login_required
+def data():
+    try:
+        days = request.args.get('days', PROMOTION_DAYS, type=int)
+        days = max(1, min(days, 120))
+        today = pd.Timestamp.now(tz='Europe/Istanbul').tz_localize(None).normalize()
+        end = today + timedelta(days=2)          # includes tomorrow's forecast, not yet scored
+        start = max(today + timedelta(days=1) - timedelta(days=days), SHADOW_START)
+
+        shadow = _shadow_rows(start, end)
+        actual, ours, meteo = _benchmarks(start, end)
+        shadow['time'] = pd.to_datetime(shadow['time'])
+        df = shadow.merge(actual, on='time', how='left').merge(ours, on='time', how='left') \
+                   .merge(meteo, on='time', how='left')
+        df['day'] = df['time'].dt.normalize()
+
+        scored = df.dropna(subset=['actual', 'p50', 'ours', 'meteo'])
+        summary, daily, promotion = {}, [], None
+        if not scored.empty:
+            summary = {
+                'new': _metrics(scored, 'p50', 'p10', 'p90'),
+                'ours': _metrics(scored, 'ours'),
+                'meteo': _metrics(scored, 'meteo'),
+            }
+            for day, g in scored.groupby('day'):
+                e_new = float(np.abs(g['actual'] - g['p50']).mean())
+                e_ours = float(np.abs(g['actual'] - g['ours']).mean())
+                e_meteo = float(np.abs(g['actual'] - g['meteo']).mean())
+                daily.append({'day': day.strftime('%Y-%m-%d'), 'hours': len(g), 'mae_new': e_new,
+                              'mae_ours': e_ours, 'mae_meteo': e_meteo, 'won': e_new < e_ours,
+                              'degraded': bool(g['degraded'].any()),
+                              'fallback': bool((g['model'] != 'main').any())})
+            wins = sum(d['won'] for d in daily)
+            promotion = {
+                'days': len(daily), 'wins': wins, 'needed_days': PROMOTION_DAYS, 'needed_wins': PROMOTION_WINS,
+                'lower_error': summary['new']['wmape'] < summary['ours']['wmape'],
+                'met': len(daily) >= PROMOTION_DAYS and wins >= PROMOTION_WINS
+                       and summary['new']['wmape'] < summary['ours']['wmape'],
+            }
+
+        def col(name):
+            return [None if pd.isna(v) else round(float(v), 2) for v in df[name]]
+
+        return jsonify({
+            'start': start.strftime('%Y-%m-%d'), 'end': (end - timedelta(days=1)).strftime('%Y-%m-%d'),
+            'summary': summary, 'daily': daily, 'promotion': promotion,
+            'hourly': {'time': df['time'].dt.strftime('%Y-%m-%d %H:%M').tolist(), 'actual': col('actual'),
+                       'p10': col('p10'), 'p50': col('p50'), 'p90': col('p90'),
+                       'ours': col('ours'), 'meteo': col('meteo')},
+            'runs': _runs(),
+        })
+    except Exception as e:
+        return api_error('ptf_shadow.data', e)
