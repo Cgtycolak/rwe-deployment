@@ -1,0 +1,12 @@
+{# Phone top bar (shown at 768 px and below by mobile.css): menu, current tab, refresh.
+   shell.js sets the title and wires the buttons. #}
+<header class="topbar">
+    <button type="button" class="topbar-btn" data-menu-open aria-controls="dashboard-nav" aria-expanded="false" aria-label="Open menu">
+        <i class="fas fa-bars" aria-hidden="true"></i>
+    </button>
+    <span class="topbar-title" id="topbar_title">RWE Dashboard</span>
+    <button type="button" class="topbar-btn" data-refresh aria-label="Refresh this tab" title="Refresh">
+        <i class="fas fa-redo-alt" aria-hidden="true"></i>
+    </button>
+</header>
+<div class="nav-backdrop" data-menu-close hidden></div>

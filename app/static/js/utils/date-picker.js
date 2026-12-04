@@ -1,5 +1,5 @@
 // Every date field in the dashboard opens the same calendar (flatpickr, loaded
-// in base.html) instead of the browser's own. The original <input> stays the
+// in base.html) instead of the browser's own, except on touch screens (below). The original <input> stays the
 // source of truth: it keeps its id and its YYYY-MM-DD value, and fires
 // 'change' when a day is picked, so modules read and write it as before.
 // Writes to value, valueAsDate, min and max are passed on to the calendar.
@@ -40,8 +40,13 @@ function mirrorWrites(input, picker) {
     }
 }
 
+// Phones and tablets keep the native field: its date wheel is easier to use on a touch
+// screen than a small calendar, and value, min, max and change are native there.
+const TOUCH_FIRST = '(hover: none) and (pointer: coarse)';
+
 export function setupDatePickers(root = document) {
     if (!window.flatpickr) return;  // CDN unavailable: the native date fields still work
+    if (window.matchMedia(TOUCH_FIRST).matches) return;
     root.querySelectorAll('input[type="date"]').forEach((input) => {
         if (input._flatpickr) return;
         // read before flatpickr turns the input into a hidden one, which has no labels
@@ -51,6 +56,8 @@ export function setupDatePickers(root = document) {
             altInput: true,
             altFormat: 'd.m.Y',         // what people see and type
             allowInput: true,
+            // flatpickr's own phone switch (by user agent) would bypass mirrorWrites
+            disableMobile: true,
             minDate: input.getAttribute('min') || null,
             maxDate: input.getAttribute('max') || null,
             locale: { firstDayOfWeek: 1 },

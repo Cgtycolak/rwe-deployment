@@ -1,7 +1,8 @@
 """Login, logout, the dashboard shell and the internal reports."""
 import hmac
 from flask import Blueprint, session, render_template, redirect, url_for, request, current_app, send_from_directory
-from ..functions import login_required
+from ..functions import login_required, start_session, is_signed_in
+from ..nav import section_ids
 import os
 
 pages_bp = Blueprint('pages', __name__)
@@ -20,22 +21,26 @@ def login():
         # compare_digest takes the same time whether the first or last character differs
         if (hmac.compare_digest((username or '').encode(), correct_username.encode())
                 and hmac.compare_digest((password or '').encode(), correct_password.encode())):
-            session['authenticated'] = True
-            session['username'] = username
-            session.permanent = True
+            start_session(username, remember=request.form.get('remember'))
             current_app.logger.info("Login success: user=%r ip=%s", username,
                                     request.headers.get('X-Forwarded-For', request.remote_addr))
-            return redirect(url_for('pages.index'))
+            return redirect(_dashboard_url(request.form.get('next')))
         else:
             current_app.logger.warning("Login failure: user=%r ip=%s", username,
                                        request.headers.get('X-Forwarded-For', request.remote_addr))
             return render_template('login.html', error='Invalid username or password')
     
     # If already authenticated, redirect to dashboard
-    if session.get('authenticated'):
+    if is_signed_in():
         return redirect(url_for('pages.index'))
     
     return render_template('login.html')
+
+
+def _dashboard_url(tab):
+    # static/js/login.js sends the tab the person was on; only real tab ids are used
+    url = url_for('pages.index')
+    return f'{url}#{tab}' if tab in section_ids() else url
 
 
 @pages_bp.route('/logout')

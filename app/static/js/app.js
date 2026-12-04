@@ -19,7 +19,8 @@ import { rollingAverages } from './modules/rolling-averages.js';
 import { supplyDemandPrice } from './modules/supply-demand-price.js';
 import { gasGm } from './modules/gas-gm.js';
 import { startRouter } from './router.js';
-import { setupSidebar, setupSelectFilters } from './shell.js';
+import { setupSidebar, setupSelectFilters, setupTopbar } from './shell.js';
+import { watchSession } from './utils/session.js';
 import { setupDateStepper } from './utils/date-stepper.js';
 import { setupDatePickers } from './utils/date-picker.js';
 
@@ -83,6 +84,8 @@ const app = {
     },
 
     init() {
+        // Before any module fetches, so an ended session is caught on the first request
+        watchSession();
         $(document).ready(() => {
             setupEvents();
             
@@ -131,6 +134,7 @@ const app = {
             this.gasGm.init();
 
             setupSidebar();
+            setupTopbar();
             setupSelectFilters();
             setupDateSteppers();
             setupDatePickers();

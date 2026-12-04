@@ -1,4 +1,5 @@
 import { fetchPastDayCached, istanbulDate } from '../utils/helpers.js';
+import { drawHeatmap } from '../utils/heatmap-view.js';
 
 // Generation by Source heatmap: system-wide DPP first/final versions vs realtime,
 // one column per source. Mirrors ligniteHeatmap.js, with three differences:
@@ -365,7 +366,7 @@ export const sourceHeatmap = {
                 ygap: 1
             };
 
-            Plotly.newPlot(element, [trace], layout, {
+            drawHeatmap(element, trace, layout, {
                 responsive: true,
                 displayModeBar: true,
                 displaylogo: false,

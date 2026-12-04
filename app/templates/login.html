@@ -2,8 +2,9 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>Sign in - RWE Dashboard</title>
+    {% include 'partials/app_head.html' %}
     <link rel="preload" href="{{ url_for('static', filename='fonts/rwe-sans-web/RWE Sans Web.woff2') }}" as="font" type="font/woff2" crossorigin>
     <link rel="stylesheet" href="{{ url_for('static', filename='css/base.css') }}">
 </head>
@@ -34,10 +35,18 @@
                 <label for="password">Password</label>
                 <input type="password" id="password" name="password" autocomplete="current-password" required>
 
+                <label class="login-remember">
+                    <input type="checkbox" name="remember" value="1">
+                    Keep me signed in
+                </label>
+                {# The tab to open after signing in; filled in by login.js from the address #}
+                <input type="hidden" name="next" value="">
+
                 <button type="submit">Sign in</button>
             </form>
-            <p class="login-note">Sessions end after 30 minutes without activity.</p>
+            <p class="login-note">Without "Keep me signed in" you are signed out after 30 minutes without activity. With it, you stay signed in on this device for up to 30 days.</p>
         </section>
     </main>
+    <script src="{{ url_for('static', filename='js/login.js') }}"></script>
 </body>
 </html>

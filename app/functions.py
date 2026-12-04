@@ -143,17 +143,53 @@ def fetch_plant_data(start_date, end_date, org_id, plant_id, url, token, max_ret
                 time.sleep(0.5 * (2 ** retry_count))
 
 
+# Every session lives for PERMANENT_SESSION_LIFETIME (30 days), which is what "Keep me
+# signed in" gives. Flask-Session has one lifetime for all sessions, so the 30-minute idle
+# limit for the others is checked here.
+IDLE_TIMEOUT_SECONDS = 30 * 60
+
+
+def start_session(username, remember):
+    session.clear()
+    session['authenticated'] = True
+    session['username'] = username
+    session['remember'] = bool(remember)
+    session['last_seen'] = time.time()
+    session.permanent = True
+
+
+def is_signed_in():
+    """True for a live session; ends a session left idle too long without "Keep me signed in"."""
+    if not session.get('authenticated'):
+        return False
+    now = time.time()
+    if not session.get('remember') and now - session.get('last_seen', 0) > IDLE_TIMEOUT_SECONDS:
+        session.clear()
+        return False
+    session['last_seen'] = now
+    return True
+
+
+def _is_data_request():
+    # fetch() and XHR send Sec-Fetch-Mode cors/same-origin; page loads and iframes send navigate
+    mode = request.headers.get('Sec-Fetch-Mode')
+    return (request.path.startswith('/api/')
+            or request.headers.get('X-Requested-With') == 'XMLHttpRequest'
+            or (mode is not None and mode != 'navigate'))
+
+
 def login_required(f):
     """Single canonical auth decorator — imported by all blueprints."""
     @wraps(f)
     def decorated_function(*args, **kwargs):
-        if not session.get('authenticated'):
+        if not is_signed_in():
             current_app.logger.warning(
                 "Unauthenticated request blocked: %s %s (ip=%s)",
                 request.method, request.path,
                 request.headers.get('X-Forwarded-For', request.remote_addr),
             )
-            if request.path.startswith('/api/') or request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+            # A data request gets a 401 the page can act on, not the login page as HTML
+            if _is_data_request():
                 return jsonify({'error': 'Not authenticated'}), 401
             return redirect(url_for('pages.login'))
         return f(*args, **kwargs)

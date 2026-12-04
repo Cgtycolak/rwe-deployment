@@ -1,0 +1,10 @@
+{# Home-screen app: manifest, icons and the phone status bar. Included by base.html and login.html.
+   black-translucent lets the dark top bar run under the iPhone status bar (mobile.css pads it). #}
+<link rel="manifest" href="{{ url_for('static', filename='manifest.webmanifest') }}">
+<link rel="icon" type="image/png" sizes="32x32" href="{{ url_for('static', filename='images/icons/favicon-32.png') }}">
+<link rel="apple-touch-icon" href="{{ url_for('static', filename='images/icons/apple-touch-icon.png') }}">
+<meta name="theme-color" content="#1B2B3A">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="RWE">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">

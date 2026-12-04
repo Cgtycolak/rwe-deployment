@@ -1,4 +1,5 @@
 import { fetchPastDayCached, istanbulDate } from '../utils/helpers.js';
+import { drawHeatmap } from '../utils/heatmap-view.js';
 
 export const ligniteHeatmap = {
     // Helper functions
@@ -430,7 +431,7 @@ export const ligniteHeatmap = {
                     'Difference: %{z:+.0f} MWh<extra></extra>';
             }
 
-            Plotly.newPlot(element, [heatmapTrace], layout, {
+            drawHeatmap(element, heatmapTrace, layout, {
                 responsive: true,
                 displayModeBar: true,
                 displaylogo: false,

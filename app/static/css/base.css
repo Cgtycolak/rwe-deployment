@@ -280,44 +280,7 @@ a {
     font-size: var(--fs-xl);
 }
 
-/* Phones and small tablets: the sidebar starts as icons and opens over the content */
-@media (max-width: 768px) {
-    .sidebar {
-        width: var(--sidebar-collapsed);
-    }
-
-    .sidebar:not(.expanded) .nav-link span,
-    .sidebar:not(.expanded) .nav-category,
-    .sidebar:not(.expanded) .sidebar-header h1,
-    .sidebar:not(.expanded) .logout-btn {
-        display: none;
-    }
-
-    .sidebar:not(.expanded) .sidebar-header {
-        padding: 0;
-        justify-content: center;
-    }
-
-    .sidebar:not(.expanded) .nav-link {
-        justify-content: center;
-        padding: 9px 0;
-    }
-
-    .sidebar.expanded {
-        width: var(--sidebar-width);
-        box-shadow: 0 0 0 100vmax rgba(27, 43, 58, 0.4);
-    }
-
-    .main-content,
-    .main-content.expanded {
-        margin-left: var(--sidebar-collapsed);
-        padding: var(--sp-4);
-    }
-
-    .content-section {
-        padding: var(--sp-4);
-    }
-}
+/* Phones (768 px and below) get a top bar and a drawer instead: see mobile.css */
 
 /* ---------- Home: market today ---------- */
 
@@ -769,6 +732,28 @@ a {
     margin: var(--sp-4) 0 0;
     font-size: var(--fs-xs);
     color: var(--text-muted);
+}
+
+.login-form .login-remember {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    color: var(--text);
+    cursor: pointer;
+}
+
+.login-form .login-remember input {
+    width: 18px;
+    height: 18px;
+    margin: 0;
+    padding: 0;
+    accent-color: var(--accent);
+}
+
+/* Home-screen app on iPhone: keep the form clear of the status bar and the notch */
+.login-page {
+    padding: max(var(--sp-4), env(safe-area-inset-top)) max(var(--sp-4), env(safe-area-inset-right))
+             max(var(--sp-4), env(safe-area-inset-bottom)) max(var(--sp-4), env(safe-area-inset-left));
 }
 
 @media (max-width: 700px) {

@@ -1,6 +1,8 @@
 // SFC (Secondary Frequency Capacity) price — line chart + hour×date heatmap.
 // Data source: /get_sfc_chart_data (EPİAS transparency API). Replaces the
 // embedded Databricks SFCP dashboard with native Plotly visuals.
+import { drawHeatmap } from '../utils/heatmap-view.js';
+
 export const sfcChart = {
     displayMessage: null,
     _loaded: false,
@@ -154,7 +156,7 @@ export const sfcChart = {
             paper_bgcolor: 'white'
         };
 
-        Plotly.newPlot(el, [trace], layout, {
+        drawHeatmap(el, trace, layout, {
             responsive: true,
             displaylogo: false,
             modeBarButtonsToRemove: ['lasso2d', 'select2d']

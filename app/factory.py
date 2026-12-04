@@ -64,7 +64,9 @@ def create_app():
     # Configure app
     app.config['MAX_CONTENT_LENGTH'] = 1 * 1024 * 1024
     app.config['SESSION_PERMANENT'] = True
-    app.config['PERMANENT_SESSION_LIFETIME'] = timedelta(minutes=30)  # Session lasts 30 minutes
+    # "Keep me signed in" lasts this long; other sessions end after 30 idle minutes
+    # (functions.is_signed_in). File sessions are lost on each deploy either way.
+    app.config['PERMANENT_SESSION_LIFETIME'] = timedelta(days=30)
     app.config["SESSION_TYPE"] = "filesystem"
     app.config['SESSION_FILE_DIR'] = os.path.join(app.root_path, '../flask_session')
 
@@ -200,7 +202,12 @@ def create_app():
     # Production (gunicorn N workers): use a file lock so only the first worker starts it;
     # the others skip silently. The lock is held for the process lifetime so if that worker
     # dies and restarts, it re-acquires and starts again.
+    # DISABLE_SCHEDULER=1 is for local runs: without it, a local server sends the daily
+    # email and runs the sync jobs against whichever database .env points at.
     _should_start = (not app.debug) or (os.environ.get('WERKZEUG_RUN_MAIN') == 'true')
+    if os.getenv('DISABLE_SCHEDULER', '').lower() in ('1', 'true', 'yes'):
+        app.logger.info("DISABLE_SCHEDULER is set — scheduler not started")
+        _should_start = False
     if _should_start:
         import fcntl as _fcntl
         _lock_path = os.path.join(app.root_path, '..', '.scheduler.lock')
