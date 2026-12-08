@@ -81,6 +81,14 @@ function escapeHtml(text) {
     }[c]));
 }
 
+// A plant label "ACWA (927 MW)" puts the capacity on its own muted line, so the name
+// column stays narrow and every plant row has the same height
+function rowHeader(label) {
+    const parts = /^(.*\S)\s*\((\d[\d.,]*\s*MW)\)$/.exec(String(label));
+    if (!parts) return escapeHtml(label);
+    return `${escapeHtml(parts[1])}<span class="heatmap-cap">${escapeHtml(parts[2])}</span>`;
+}
+
 function buildTable(trace, layout) {
     const z = trace.z;
     const hourCount = z.length;
@@ -117,7 +125,7 @@ function buildTable(trace, layout) {
             return `<td style="background:${fill};color:${ink}">${escapeHtml(text ?? '')}</td>`;
         }).join('');
         const total = totalColumns.has(j) ? ' class="heatmap-total"' : '';
-        return `<tr${total}><th scope="row">${escapeHtml(rowLabel)}</th>${cells}</tr>`;
+        return `<tr${total}><th scope="row">${rowHeader(rowLabel)}</th>${cells}</tr>`;
     }).join('');
 
     const title = layout.title?.text || (typeof layout.title === 'string' ? layout.title : '');

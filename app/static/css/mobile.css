@@ -6,6 +6,8 @@
 :root {
     --topbar-height: 52px;
     --topbar-total: calc(var(--topbar-height) + env(safe-area-inset-top));
+    --page-gutter-left: max(var(--sp-3), env(safe-area-inset-left));
+    --page-gutter-right: max(var(--sp-3), env(safe-area-inset-right));
 }
 
 .topbar,
@@ -39,8 +41,8 @@
 
 .heatmap-table th,
 .heatmap-table td {
-    min-width: 40px;
-    padding: 6px 4px;
+    min-width: 38px;
+    padding: 6px 3px;
     text-align: center;
     white-space: nowrap;
 }
@@ -58,8 +60,8 @@
     position: sticky;
     left: 0;
     z-index: 1;
-    min-width: 116px;
-    max-width: 136px;
+    min-width: 104px;
+    max-width: 128px;
     background: var(--surface);
     box-shadow: 1px 0 0 var(--rule);
     color: var(--text);
@@ -67,6 +69,13 @@
     line-height: 1.25;
     text-align: left;
     white-space: normal;
+}
+
+/* A plant's capacity, under its name */
+.heatmap-table .heatmap-cap {
+    display: block;
+    font-weight: 400;
+    color: var(--text-muted);
 }
 
 .heatmap-table thead th.corner {
@@ -178,35 +187,170 @@
         font-size: var(--fs-md);
     }
 
-    /* ---------- Page ---------- */
+    /* ---------- Page: the open tab is one sheet, edge to edge ---------- */
 
     .main-content,
     .main-content.expanded {
         margin-left: 0;
-        padding: calc(var(--topbar-total) + var(--sp-3)) max(var(--sp-3), env(safe-area-inset-right))
-                 calc(var(--sp-5) + env(safe-area-inset-bottom)) max(var(--sp-3), env(safe-area-inset-left));
+        padding: var(--topbar-total) 0 0;
     }
 
     .app-messages {
         top: calc(var(--topbar-total) + var(--sp-2));
     }
 
-    .content-section {
-        padding: var(--sp-4) var(--sp-3);
-        margin-bottom: var(--sp-3);
+    .app-messages .alert {
+        margin: var(--sp-2) var(--page-gutter-right) 0 var(--page-gutter-left);
+    }
+
+    .content-section,
+    .content-section[data-section="home"] {
+        min-height: calc(100dvh - var(--topbar-total));
+        margin: 0;
+        padding: var(--sp-4) var(--page-gutter-right) calc(var(--sp-6) + env(safe-area-inset-bottom)) var(--page-gutter-left);
+        border: none;
+        border-radius: 0;
     }
 
     .content-section h2 {
         font-size: var(--fs-lg);
     }
 
-    /* Cards inside a tab: less padding, so charts get the width */
-    .content-section .card-body {
-        padding: var(--sp-3) var(--sp-2);
+    /* The top bar names the tab, so the tab's own title is left to screen readers */
+    .page-head h2,
+    .market-header {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
     }
 
-    /* Chart headings inside a tab (Bootstrap h5) */
+    .page-head {
+        margin-bottom: var(--sp-4);
+    }
+
+    .page-head p {
+        font-size: var(--fs-sm);
+    }
+
+    .page-head .page-note {
+        font-size: var(--fs-xs);
+    }
+
+    /* Boxes inside the sheet become plain groups split by a rule, so charts and tables get
+       the full width. Home keeps its panels: there they are the content. */
+    .main-content .container-fluid {
+        padding-inline: 0;
+    }
+
+    .content-section:not([data-section="home"]) .card {
+        background: none;
+        border: none;
+        border-radius: 0;
+        box-shadow: none;
+    }
+
+    .content-section:not([data-section="home"]) .card + .card {
+        border-top: 1px solid var(--rule);
+    }
+
+    .content-section .card-body {
+        padding: var(--sp-3) 0;
+    }
+
+    .content-section:not([data-section="home"]) .card-header {
+        padding: var(--sp-2) 0;
+        background: none;
+        border-bottom: none;
+    }
+
+    /* A card header pairing a title with its button keeps them on one line */
+    .content-section .card-header > .row > [class*="col-md-"] {
+        flex: 1 1 auto;
+        width: auto;
+    }
+
+    /* Chart headings inside a tab (Bootstrap h5), in line with the rest of the sheet */
     .content-section h5 {
+        font-size: var(--fs-md);
+    }
+
+    .content-section h5.text-center {
+        text-align: left !important;
+    }
+
+    /* Charts take the height the chart asks for (plotly-loader caps it), not desktop's */
+    .chart-frame,
+    .results-chart {
+        min-height: 0;
+        height: auto;
+    }
+
+    /* ---------- Shared tab pieces ---------- */
+
+    .toolbar {
+        gap: var(--sp-3);
+    }
+
+    /* Two short fields (From, To) share a row; a choice of several takes its own */
+    .toolbar .field {
+        flex: 1 1 140px;
+        min-width: 0;
+    }
+
+    .toolbar .field:has(.segmented) {
+        flex-basis: 100%;
+    }
+
+    .toolbar .field > input:not([type="checkbox"]):not([type="radio"]),
+    .toolbar .field > select {
+        width: 100%;
+    }
+
+    .segmented {
+        display: flex;
+        width: 100%;
+    }
+
+    .segmented button {
+        flex: 1 1 auto;
+        padding: 8px var(--sp-2);
+    }
+
+    .stat-row {
+        grid-template-columns: 1fr 1fr;
+        gap: var(--sp-2);
+    }
+
+    .stat-row div {
+        padding: var(--sp-2) var(--sp-3);
+    }
+
+    .stat-row dd {
+        font-size: var(--fs-md);
+    }
+
+    .placeholder-note {
+        min-height: 160px;
+    }
+
+    /* ---------- Home ---------- */
+
+    .panel,
+    .mini-table-container {
+        padding: var(--sp-4) var(--sp-3);
+    }
+
+    .price-day-stats {
+        display: grid;
+        grid-template-columns: repeat(3, auto);
+        justify-content: start;
+        gap: var(--sp-4);
+    }
+
+    .price-day-stats dd {
         font-size: var(--fs-md);
     }
 }

@@ -15,8 +15,8 @@
 
     // A phone chart fits the screen and never traps the page: no toolbar, no zoom or pan
     // (a drag scrolls the page, a tap shows the values), no fixed width, small margins with
-    // room made for the axis labels, the legend in a row under the chart, and line charts
-    // no taller than PHONE_MAX_HEIGHT. Heatmaps keep their height: their rows need it.
+    // room made for the axis labels, at most 5 x labels, the legend in a row under the chart,
+    // and line charts no taller than PHONE_MAX_HEIGHT. Heatmaps keep their height: their rows need it.
     // A chart that asks for scroll zoom (the hydro map, which drills down by zooming) is
     // explored by panning and zooming, so it keeps all of that and its toolbar's zoom
     // buttons, and is only fitted to the screen width.
@@ -29,6 +29,8 @@
             const axis = out[key] || {};
             // a range slider is the one way to move along a long series on a phone
             out[key] = { ...axis, automargin: true, fixedrange: !axis.rangeslider };
+            // few enough x labels to sit level instead of turning on their side
+            if (key.startsWith('x') && axis.nticks === undefined) out[key].nticks = 5;
         }
         const heatmap = data.some((trace) => trace && trace.type === 'heatmap');
         if (!heatmap && (out.height || 450) > PHONE_MAX_HEIGHT) out.height = PHONE_MAX_HEIGHT;
