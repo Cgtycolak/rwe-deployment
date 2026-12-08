@@ -353,4 +353,27 @@
     .price-day-stats dd {
         font-size: var(--fs-md);
     }
+
+    /* ---------- Standalone pages (templates/shadow/): no top bar, so the page keeps its title ---------- */
+
+    .standalone-page .page-head h2 {
+        position: static;
+        width: auto;
+        height: auto;
+        overflow: visible;
+        clip-path: none;
+        white-space: normal;
+        font-size: var(--fs-lg);
+    }
+
+    .standalone-main {
+        padding: calc(var(--sp-4) + env(safe-area-inset-top)) var(--page-gutter-right) calc(var(--sp-6) + env(safe-area-inset-bottom)) var(--page-gutter-left);
+    }
+
+    .shadow-chart {
+        min-height: 0;
+        padding: 0;
+        background: none;
+        border: none;
+    }
 }

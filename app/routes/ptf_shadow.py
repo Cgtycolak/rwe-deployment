@@ -63,6 +63,47 @@ def _shadow_rows(start, end):
             ORDER BY target_time"""), c, params={'start': start, 'end': end})
 
 
+def _latest_rows(today):
+    """Official forecasts for today and later, every cut-off; the route keeps the newest day."""
+    with db.engine.connect() as c:
+        exists = c.execute(text("SELECT to_regclass('public.ptf_shadow_forecast') IS NOT NULL")).scalar()
+        if not exists:
+            return pd.DataFrame(columns=['time', 'cutoff_hour', 'issue_time', 'p10', 'p50', 'p90', 'degraded', 'model'])
+        return pd.read_sql(text("""
+            SELECT target_time AS time, cutoff_hour, issue_time, p10, p50, p90, degraded, model
+            FROM ptf_shadow_forecast
+            WHERE official AND source = 'live' AND target_time >= :today
+            ORDER BY target_time"""), c, params={'today': today})
+
+
+def _latest(today, actual, ours, meteo):
+    """The newest delivery day's forecast, from the 10:00 run when it has run, else the 07:00 one."""
+    rows = _latest_rows(today)
+    if rows.empty:
+        return None
+    rows['time'] = pd.to_datetime(rows['time'])
+    day = rows['time'].dt.normalize().max()
+    rows = rows[rows['time'].dt.normalize() == day]
+    rows = rows[rows['cutoff_hour'] == rows['cutoff_hour'].max()]
+    rows = rows.merge(actual, on='time', how='left').merge(ours, on='time', how='left') \
+               .merge(meteo, on='time', how='left').sort_values('time')
+    cols = ['p10', 'p50', 'p90', 'ours', 'meteo', 'actual']
+
+    def num(v):
+        return None if pd.isna(v) else round(float(v), 2)
+
+    return {
+        'day': day.strftime('%Y-%m-%d'),
+        'cutoff_hour': int(rows['cutoff_hour'].iloc[0]),
+        'issued': pd.Timestamp(rows['issue_time'].max()).strftime('%Y-%m-%d %H:%M'),
+        'degraded': bool(rows['degraded'].any()),
+        'fallback': bool((rows['model'] != 'main').any()),
+        'rows': [{'hour': int(r.time.hour), **{k: num(getattr(r, k)) for k in cols}} for r in rows.itertuples()],
+        # Daily average, only when every hour of the column is there
+        'mean': {k: (num(rows[k].mean()) if rows[k].notna().all() and len(rows) == 24 else None) for k in cols},
+    }
+
+
 def _runs(limit=14):
     with db.engine.connect() as c:
         exists = c.execute(text("SELECT to_regclass('public.ptf_shadow_run') IS NOT NULL")).scalar()
@@ -138,6 +179,7 @@ def data():
         return jsonify({
             'start': start.strftime('%Y-%m-%d'), 'end': (end - timedelta(days=1)).strftime('%Y-%m-%d'),
             'summary': summary, 'daily': daily, 'promotion': promotion,
+            'latest': _latest(today, actual, ours, meteo),
             'hourly': {'time': df['time'].dt.strftime('%Y-%m-%d %H:%M').tolist(), 'actual': col('actual'),
                        'p10': col('p10'), 'p50': col('p50'), 'p90': col('p90'),
                        'ours': col('ours'), 'meteo': col('meteo')},

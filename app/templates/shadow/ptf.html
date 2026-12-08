@@ -7,6 +7,7 @@
     <link rel="preload" href="{{ url_for('static', filename='fonts/rwe-sans-web/RWE Sans Web.woff2') }}" as="font" type="font/woff2" crossorigin>
     <link rel="stylesheet" href="{{ url_for('static', filename='css/base.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/dashboard.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/mobile.css') }}">
 </head>
 <body class="standalone-page">
     <main class="standalone-main">
@@ -19,6 +20,14 @@
                scored on the hours all three have. Not shown anywhere else on the dashboard until
                the promotion rule is met.</p>
         </header>
+
+        <section aria-labelledby="shadow-latest-title">
+            <h3 id="shadow-latest-title" class="section-title">Latest forecast</h3>
+            <p class="shadow-rule" id="shadow-latest-note">Loading...</p>
+            <div class="mini-table-scroll shadow-latest">
+                <table class="mini-table" id="shadow-latest"></table>
+            </div>
+        </section>
 
         <div class="toolbar">
             <div class="field">

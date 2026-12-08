@@ -70,7 +70,7 @@ function renderChart(data) {
         PLOT_CONFIG);
 }
 
-function table(id, head, rows) {
+function table(id, head, rows, foot) {
     const t = document.getElementById(id);
     const thead = el('thead');
     const tr = el('tr');
@@ -83,6 +83,43 @@ function table(id, head, rows) {
         tbody.append(r);
     });
     t.replaceChildren(thead, tbody);
+    if (foot) {
+        const tfoot = el('tfoot');
+        const r = el('tr');
+        foot.forEach((c) => r.append(el('td', c)));
+        tfoot.append(r);
+        t.append(tfoot);
+    }
+}
+
+const LATEST_COLS = ['p10', 'p50', 'p90', 'ours', 'meteo', 'actual'];
+
+function renderLatest(data) {
+    const title = document.getElementById('shadow-latest-title');
+    const note = document.getElementById('shadow-latest-note');
+    const f = data.latest;
+    if (!f) {
+        title.textContent = 'Latest forecast';
+        note.textContent = 'No live forecast yet.';
+        document.getElementById('shadow-latest').replaceChildren();
+        return;
+    }
+    const day = new Date(`${f.day}T00:00:00`).toLocaleDateString('en-GB',
+        { weekday: 'long', day: 'numeric', month: 'long' });
+    title.textContent = `Forecast for ${day}`;
+    const run = `${String(f.cutoff_hour).padStart(2, '0')}:00`;
+    const notes = [
+        `Issued ${f.issued} by the ${run} run.`,
+        f.cutoff_hour === 10 ? 'This is the forecast that is scored.'
+            : 'The 10:00 run updates it at about 09:55; that one is scored.',
+        'P10 and P90: the price should fall between them in 8 hours out of 10.',
+    ];
+    if (f.fallback) notes.push('Meteologica\'s price forecast was missing, so the model without it was used.');
+    if (f.degraded) notes.push('Some inputs were missing for this run.');
+    note.textContent = notes.join(' ');
+    const rows = f.rows.map((r) => [`${String(r.hour).padStart(2, '0')}:00`, ...LATEST_COLS.map((k) => fmtTl(r[k]))]);
+    table('shadow-latest', ['Hour', 'P10', 'New model (P50)', 'P90', '"Our model"', 'Meteologica', 'Actual PTF'],
+        rows, ['Average', ...LATEST_COLS.map((k) => fmtTl(f.mean[k]))]);
 }
 
 function renderDaily(data) {
@@ -109,6 +146,7 @@ async function load(days) {
         const res = await fetch(`${endpoints.data}?days=${days}`, { credentials: 'same-origin' });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
+        renderLatest(data);
         renderStats(data);
         renderChart(data);
         renderDaily(data);

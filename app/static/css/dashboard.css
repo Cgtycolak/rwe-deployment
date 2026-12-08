@@ -1736,8 +1736,51 @@ span.flatpickr-weekday {
   border-radius: var(--radius);
 }
 
-@media (max-width: 600px) {
-  .standalone-main {
-    padding: var(--sp-4);
-  }
+.standalone-main .mini-table-scroll {
+  overflow-x: auto;
+}
+
+/* All 24 hours in view, numbers lined up on the right, columns kept close together */
+.standalone-main .shadow-latest {
+  max-height: none;
+}
+
+.shadow-latest .mini-table {
+  width: auto;
+  min-width: min(100%, 760px);
+}
+
+.standalone-main .mini-table td,
+.standalone-main .mini-table th {
+  white-space: nowrap;
+}
+
+.shadow-latest .mini-table td:not(:first-child),
+.shadow-latest .mini-table th:not(:first-child) {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* On a narrow screen the table scrolls sideways; the hour stays in view */
+.shadow-latest .mini-table td:first-child,
+.shadow-latest .mini-table th:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--paper);
+}
+
+.shadow-latest .mini-table th:first-child {
+  z-index: 2;
+  background: var(--surface);
+}
+
+.shadow-latest .mini-table td:nth-child(3) {
+  font-weight: 600;
+}
+
+.shadow-latest .mini-table tfoot td {
+  font-weight: 600;
+  border-top: 1px solid var(--rule);
+  border-bottom: none;
 }
