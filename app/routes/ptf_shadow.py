@@ -1,9 +1,11 @@
 """Private scoreboard for the shadow PTF model (ptf_model/, run on Modal).
 
-Not in nav.py: reachable only by URL, behind the login. It compares the model's
-official 10:00 forecasts with "Our model" (public.model_forecast_ptf) and
-Meteologica (public.meteologica_forecast) on the hours all three have, using the
-Forecast Performance tab's WMAPE (actual prices at or below 0 count as 1).
+Not in nav.py: reachable only by URL, behind the login. It scores the model's
+official 10:00 forecasts next to the dashboard's other D+1 forecasts, "Our model"
+(public.model_forecast_ptf) and Meteologica (public.meteologica_forecast), on the
+hours all of them have, using the Forecast Performance tab's WMAPE (actual prices
+at or below 0 count as 1). Every forecast is treated alike: the page ranks them
+and counts the days each one was the closest.
 """
 from datetime import timedelta
 
@@ -19,9 +21,10 @@ from .common import api_error
 
 ptf_shadow_bp = Blueprint('ptf_shadow', __name__)
 
-# Promotion rule agreed before the shadow started
+# Promotion rule: over 14 live days, the lowest WMAPE of all forecasts and the closest
+# forecast on more days than any other one
 PROMOTION_DAYS = 14
-PROMOTION_WINS = 9
+FORECASTS = {'new': 'p50', 'ours': 'ours', 'meteo': 'meteo'}
 # First delivery day forecast by the fixed job. The 2026-12-04 rows were issued with
 # empty price-history inputs (a feature-building bug fixed on 2026-12-03); they stay
 # in the table as issued but are not scored.
@@ -158,19 +161,18 @@ def data():
                 'meteo': _metrics(scored, 'meteo'),
             }
             for day, g in scored.groupby('day'):
-                e_new = float(np.abs(g['actual'] - g['p50']).mean())
-                e_ours = float(np.abs(g['actual'] - g['ours']).mean())
-                e_meteo = float(np.abs(g['actual'] - g['meteo']).mean())
-                daily.append({'day': day.strftime('%Y-%m-%d'), 'hours': len(g), 'mae_new': e_new,
-                              'mae_ours': e_ours, 'mae_meteo': e_meteo, 'won': e_new < e_ours,
+                mae = {k: float(np.abs(g['actual'] - g[col]).mean()) for k, col in FORECASTS.items()}
+                daily.append({'day': day.strftime('%Y-%m-%d'), 'hours': len(g),
+                              **{f'mae_{k}': v for k, v in mae.items()}, 'best': min(mae, key=mae.get),
                               'degraded': bool(g['degraded'].any()),
                               'fallback': bool((g['model'] != 'main').any())})
-            wins = sum(d['won'] for d in daily)
+            best_days = {k: sum(d['best'] == k for d in daily) for k in FORECASTS}
+            lowest_error = summary['new']['wmape'] < min(summary['ours']['wmape'], summary['meteo']['wmape'])
+            most_days_best = best_days['new'] > max(best_days['ours'], best_days['meteo'])
             promotion = {
-                'days': len(daily), 'wins': wins, 'needed_days': PROMOTION_DAYS, 'needed_wins': PROMOTION_WINS,
-                'lower_error': summary['new']['wmape'] < summary['ours']['wmape'],
-                'met': len(daily) >= PROMOTION_DAYS and wins >= PROMOTION_WINS
-                       and summary['new']['wmape'] < summary['ours']['wmape'],
+                'days': len(daily), 'needed_days': PROMOTION_DAYS, 'best_days': best_days,
+                'lowest_error': lowest_error, 'most_days_best': most_days_best,
+                'met': len(daily) >= PROMOTION_DAYS and lowest_error and most_days_best,
             }
 
         def col(name):

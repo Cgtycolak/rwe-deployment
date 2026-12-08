@@ -2,8 +2,9 @@
 
 Day-ahead PTF forecast for D+1, 24 hours with P10/P50/P90, issued at 10:00 Istanbul
 time on D-1. Runs in shadow: nothing in the Flask app imports this folder, and no
-dashboard tab shows it until it has beaten the stored "Our model" forecast
-(`public.model_forecast_ptf`) over 14 live days.
+dashboard tab shows it until, over 14 live days, it has the lowest WMAPE of the
+dashboard's D+1 forecasts ("Our model", `public.model_forecast_ptf`, and Meteologica)
+and is the closest forecast on more days than any other.
 
 ## Rules the code keeps
 

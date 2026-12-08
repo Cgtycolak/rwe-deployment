@@ -27,6 +27,14 @@ function stat(label, value, className) {
     return box;
 }
 
+// Every forecast on the page, in the order the tables list them
+const FORECASTS = [
+    { key: 'new', label: 'New model' },
+    { key: 'ours', label: '"Our model"' },
+    { key: 'meteo', label: 'Meteologica' },
+];
+const labelOf = (key) => FORECASTS.find((f) => f.key === key).label;
+
 function renderStats(data) {
     const row = document.getElementById('shadow-stats');
     row.replaceChildren();
@@ -36,16 +44,26 @@ function renderStats(data) {
         row.append(stat('Live days scored', '0'));
         return;
     }
-    const better = s.new.wmape < s.ours.wmape;
     row.append(
         stat('Live days scored', `${p.days} / ${p.needed_days}`),
-        stat('Days better than "Our model"', `${p.wins} / ${p.days}`, p.wins >= p.needed_wins ? 'up' : ''),
-        stat('WMAPE new model', fmtPct(s.new.wmape), better ? 'up' : 'down'),
-        stat('WMAPE "Our model"', fmtPct(s.ours.wmape)),
-        stat('WMAPE Meteologica', fmtPct(s.meteo.wmape)),
-        stat('P10-P90 band holds actual', fmtPct(s.new.coverage)),
+        stat('New model: lowest WMAPE', p.lowest_error ? 'Yes' : 'No'),
+        stat('New model: closest on the most days', p.most_days_best ? 'Yes' : 'No'),
+        stat('New model: P10-P90 band holds actual', fmtPct(s.new.coverage)),
         stat('Promotion rule', p.met ? 'Met' : 'Not yet', p.met ? 'up' : ''),
     );
+}
+
+function renderBoard(data) {
+    const s = data.summary;
+    const p = data.promotion;
+    if (!p) {
+        table('shadow-board', ['Forecast', 'WMAPE', 'MAE (TL/MWh)', 'Closest on'], [['No scored days yet', '', '', '']]);
+        return;
+    }
+    const rows = [...FORECASTS].sort((a, b) => s[a.key].wmape - s[b.key].wmape).map((f) => [
+        f.label, fmtPct(s[f.key].wmape), fmtTl(s[f.key].mae), `${p.best_days[f.key]} of ${p.days} days`,
+    ]);
+    table('shadow-board', ['Forecast', 'WMAPE', 'MAE (TL/MWh)', 'Closest on'], rows);
 }
 
 function renderChart(data) {
@@ -79,7 +97,8 @@ function table(id, head, rows, foot) {
     const tbody = el('tbody');
     rows.forEach((cells) => {
         const r = el('tr');
-        cells.forEach((c) => r.append(el('td', c)));
+        // A cell is its text, or { text, className }
+        cells.forEach((c) => r.append(typeof c === 'object' && c !== null ? el('td', c.text, c.className) : el('td', c)));
         tbody.append(r);
     });
     t.replaceChildren(thead, tbody);
@@ -124,10 +143,12 @@ function renderLatest(data) {
 
 function renderDaily(data) {
     const rows = [...data.daily].reverse().map((d) => [
-        d.day, fmtTl(d.mae_new), fmtTl(d.mae_ours), fmtTl(d.mae_meteo), d.won ? 'New' : '"Our model"',
+        d.day,
+        ...FORECASTS.map((f) => ({ text: fmtTl(d[`mae_${f.key}`]), className: d.best === f.key ? 'is-best' : '' })),
+        labelOf(d.best),
         [d.degraded ? 'degraded inputs' : '', d.fallback ? 'fallback model' : ''].filter(Boolean).join(', ') || '–',
     ]);
-    table('shadow-daily', ['Day', 'New', '"Our model"', 'Meteologica', 'Better', 'Notes'],
+    table('shadow-daily', ['Day', ...FORECASTS.map((f) => f.label), 'Closest', 'Notes'],
         rows.length ? rows : [['No scored days yet', '', '', '', '', '']]);
 }
 
@@ -148,6 +169,7 @@ async function load(days) {
         const data = await res.json();
         renderLatest(data);
         renderStats(data);
+        renderBoard(data);
         renderChart(data);
         renderDaily(data);
         renderRuns(data);

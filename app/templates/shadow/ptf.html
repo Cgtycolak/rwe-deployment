@@ -16,15 +16,15 @@
         <header class="page-head">
             <a class="back-link" href="{{ url_for('pages.index') }}">Back to the dashboard</a>
             <h2>PTF model: shadow scoreboard</h2>
-            <p>The new D+1 PTF model's official 10:00 forecast against "Our model" and Meteologica,
-               scored on the hours all three have. Not shown anywhere else on the dashboard until
-               the promotion rule is met.</p>
+            <p>The new D+1 PTF model's official 10:00 forecast next to the dashboard's other D+1
+               forecasts, "Our model" and Meteologica, all scored the same way on the hours they all
+               have. Not shown anywhere else on the dashboard until the promotion rule is met.</p>
         </header>
 
         <section aria-labelledby="shadow-latest-title">
             <h3 id="shadow-latest-title" class="section-title">Latest forecast</h3>
             <p class="shadow-rule" id="shadow-latest-note">Loading...</p>
-            <div class="mini-table-scroll shadow-latest">
+            <div class="mini-table-scroll shadow-numbers shadow-full shadow-latest">
                 <table class="mini-table" id="shadow-latest"></table>
             </div>
         </section>
@@ -42,9 +42,17 @@
 
         <section aria-labelledby="shadow-promotion-title">
             <h3 id="shadow-promotion-title" class="section-title">Promotion rule</h3>
-            <p class="shadow-rule">14 live days, lower WMAPE than "Our model", and better on at least 9 of the 14 days.
-               Scored from 5 December 2026; the 4 December forecast was issued with a since-fixed input bug.</p>
+            <p class="shadow-rule">Over 14 live days: the lowest WMAPE of all the forecasts, and the closest
+               forecast on more of those days than any other. Scored from 5 December 2026; the 4 December
+               forecast was issued with a since-fixed input bug.</p>
             <dl class="stat-row" id="shadow-stats"></dl>
+        </section>
+
+        <section aria-labelledby="shadow-board-title">
+            <h3 id="shadow-board-title" class="section-title">All forecasts over the period</h3>
+            <div class="mini-table-scroll shadow-numbers shadow-full">
+                <table class="mini-table" id="shadow-board"></table>
+            </div>
         </section>
 
         <section aria-labelledby="shadow-chart-title">
@@ -55,8 +63,8 @@
         </section>
 
         <section aria-labelledby="shadow-daily-title">
-            <h3 id="shadow-daily-title" class="section-title">Day by day (MAE, TL/MWh)</h3>
-            <div class="mini-table-scroll">
+            <h3 id="shadow-daily-title" class="section-title">Day by day (MAE, TL/MWh; the closest in bold)</h3>
+            <div class="mini-table-scroll shadow-numbers">
                 <table class="mini-table" id="shadow-daily"></table>
             </div>
         </section>

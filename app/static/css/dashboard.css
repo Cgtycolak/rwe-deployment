@@ -1740,12 +1740,13 @@ span.flatpickr-weekday {
   overflow-x: auto;
 }
 
-/* All 24 hours in view, numbers lined up on the right, columns kept close together */
-.standalone-main .shadow-latest {
+/* Short tables shown whole (the latest day's 24 hours, the forecast ranking) */
+.standalone-main .shadow-full {
   max-height: none;
 }
 
-.shadow-latest .mini-table {
+/* Number tables: figures lined up on the right, columns kept close together */
+.shadow-numbers .mini-table {
   width: auto;
   min-width: min(100%, 760px);
 }
@@ -1755,31 +1756,32 @@ span.flatpickr-weekday {
   white-space: nowrap;
 }
 
-.shadow-latest .mini-table td:not(:first-child),
-.shadow-latest .mini-table th:not(:first-child) {
+.shadow-numbers .mini-table td:not(:first-child),
+.shadow-numbers .mini-table th:not(:first-child) {
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
 
-/* On a narrow screen the table scrolls sideways; the hour stays in view */
-.shadow-latest .mini-table td:first-child,
-.shadow-latest .mini-table th:first-child {
+/* On a narrow screen a table scrolls sideways; its first column stays in view */
+.shadow-numbers .mini-table td:first-child,
+.shadow-numbers .mini-table th:first-child {
   position: sticky;
   left: 0;
   z-index: 1;
   background: var(--paper);
 }
 
-.shadow-latest .mini-table th:first-child {
+.shadow-numbers .mini-table th:first-child {
   z-index: 2;
   background: var(--surface);
 }
 
-.shadow-latest .mini-table td:nth-child(3) {
+.shadow-latest .mini-table td:nth-child(3),
+.shadow-numbers .mini-table td.is-best {
   font-weight: 600;
 }
 
-.shadow-latest .mini-table tfoot td {
+.shadow-numbers .mini-table tfoot td {
   font-weight: 600;
   border-top: 1px solid var(--rule);
   border-bottom: none;
