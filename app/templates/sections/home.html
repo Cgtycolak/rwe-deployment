@@ -33,7 +33,11 @@
             <ul>
                 {% for section in group.sections %}
                 <li>
+                    {% if section.endpoint %}
+                    <a href="{{ url_for(section.endpoint) }}">{{ section.label }}</a>
+                    {% else %}
                     <a href="#{{ section.id }}" data-section="{{ section.id }}">{{ section.label }}</a>
+                    {% endif %}
                     <p>{{ section.description }}</p>
                 </li>
                 {% endfor %}

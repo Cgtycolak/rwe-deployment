@@ -5,6 +5,8 @@ router listens for, and the partial name under ``templates/sections/<id>.html``.
 """
 
 # (id, label, Font Awesome icon, one-line description shown on the home page)
+# An entry with a fifth item, a Flask endpoint, links to that page instead of a tab:
+# it has no section partial and no hash route.
 NAV_GROUPS = [
     (None, [
         ('home', 'Home', 'fa-home', 'Latest prices and an index of every tab.'),
@@ -34,6 +36,9 @@ NAV_GROUPS = [
          'Upload the daily report to forecast the system direction.'),
         ('forecast-performance', 'Forecast Performance', 'fa-chart-bar',
          'How the forecasting models compared with realised prices.'),
+        ('ptf-shadow', 'PTF Shadow Model', 'fa-flask',
+         "The new D+1 and D+2 PTF models, scored live next to the dashboard's other forecasts.",
+         'ptf_shadow.page'),
     ]),
     ('Analysis', [
         ('merit-order', 'Merit Order', 'fa-balance-scale',
@@ -57,14 +62,15 @@ NAV_GROUPS = [
 ]
 
 
+def _entry(sid, text, icon, desc, endpoint=None):
+    return {'id': sid, 'label': text, 'icon': icon, 'description': desc, 'endpoint': endpoint}
+
+
 def nav_groups():
-    return [
-        {'label': label,
-         'sections': [{'id': sid, 'label': text, 'icon': icon, 'description': desc}
-                      for sid, text, icon, desc in items]}
-        for label, items in NAV_GROUPS
-    ]
+    return [{'label': label, 'sections': [_entry(*item) for item in items]}
+            for label, items in NAV_GROUPS]
 
 
 def section_ids():
-    return [sid for _, items in NAV_GROUPS for sid, _, _, _ in items]
+    """The tabs: entries without a page of their own."""
+    return [item[0] for _, items in NAV_GROUPS for item in items if len(item) == 4]

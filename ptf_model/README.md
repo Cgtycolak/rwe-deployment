@@ -88,7 +88,7 @@ ptf_model/.venv/bin/python -m ptf_model.live --cutoff 14 --horizon 2 --replay 20
   made at the 10:00 cut-off (for 2026-12-11, issued 11:20 on 2026-12-09) before D+2 moved to
   14:00; it stays in the table but is not scored. Scored D+2 starts with the 14:00 run of
   2026-12-09 (started 13:50, written 14:01 after waiting for the price), for 2026-12-11.
-- Scoreboard: `/shadow/ptf` on the dashboard (login, not in the sidebar), with a D+1 / D+2
+- Scoreboard: `/shadow/ptf` on the dashboard (login; "PTF Shadow Model" in the sidebar), with a D+1 / D+2
   switch (`/shadow/ptf#d2` opens D+2). D+1 scoring starts on 2026-12-05; the 2026-12-04
   forecast was issued with empty price-history inputs (fixed in `build.price_history`) and is
   kept but not scored. D+2 scoring starts on 2026-12-11.

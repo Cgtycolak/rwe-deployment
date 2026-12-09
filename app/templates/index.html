@@ -6,7 +6,7 @@
 
 {% block body %}
 <div class="container-fluid">
-    {% for group in nav_groups %}{% for section in group.sections %}
+    {% for group in nav_groups %}{% for section in group.sections if not section.endpoint %}
     <div class="content-section" data-section="{{ section.id }}">
         {% include 'sections/' ~ section.id ~ '.html' %}
     </div>

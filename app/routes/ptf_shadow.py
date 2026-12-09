@@ -1,7 +1,7 @@
 """Private scoreboard for the shadow PTF model (ptf_model/, run on Modal).
 
-Not in nav.py: reachable only by URL, behind the login. It scores the model's
-official 10:00 forecasts next to the dashboard's other forecasts for the same
+A page of its own behind the login, linked from the sidebar (nav.py, Forecasting)
+rather than a dashboard tab. It scores the model's official forecasts next to the dashboard's other forecasts for the same
 horizon, "Our model" and Meteologica (D+1: public.model_forecast_ptf and
 public.meteologica_forecast; D+2: public.model_forecast_sfc and
 public."meteologica_forecast_d+2"), on the hours all of them have, using the
