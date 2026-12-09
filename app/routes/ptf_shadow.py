@@ -1,11 +1,13 @@
 """Private scoreboard for the shadow PTF model (ptf_model/, run on Modal).
 
 Not in nav.py: reachable only by URL, behind the login. It scores the model's
-official 10:00 forecasts next to the dashboard's other D+1 forecasts, "Our model"
-(public.model_forecast_ptf) and Meteologica (public.meteologica_forecast), on the
-hours all of them have, using the Forecast Performance tab's WMAPE (actual prices
-at or below 0 count as 1). Every forecast is treated alike: the page ranks them
-and counts the days each one was the closest.
+official 10:00 forecasts next to the dashboard's other forecasts for the same
+horizon, "Our model" and Meteologica (D+1: public.model_forecast_ptf and
+public.meteologica_forecast; D+2: public.model_forecast_sfc and
+public."meteologica_forecast_d+2"), on the hours all of them have, using the
+Forecast Performance tab's WMAPE (actual prices at or below 0 count as 1). Every
+forecast is treated alike: the page ranks them and counts the days each one was
+the closest.
 """
 from datetime import timedelta
 
@@ -21,14 +23,24 @@ from .common import api_error
 
 ptf_shadow_bp = Blueprint('ptf_shadow', __name__)
 
-# Promotion rule: over 14 live days, the lowest WMAPE of all forecasts and the closest
-# forecast on more days than any other one
-PROMOTION_DAYS = 14
+# Promotion rule, per horizon: over `days` live days, the lowest WMAPE of all forecasts
+# and the closest forecast on more days than any other one. D+2 is the closest on fewer
+# days, so it needs 28: over 14, a model that is better over a month would too often fail.
+# `start` is the first delivery day scored. The 2026-12-04 D+1 rows were issued with
+# empty price-history inputs (a feature-building bug fixed on 2026-12-03); they stay in
+# the table as issued but are not scored. The first D+2 forecast (2026-12-11) was issued
+# at 11:20 on 2026-12-09, after the 10:00 cut-off but from inputs issued before it
+# (build() drops everything later), and before "Our model" stored its D+2 for that day.
+# Table names are fixed here, never from a request.
+HORIZONS = {
+    1: {'forecast': 'ptf_shadow_forecast', 'run': 'ptf_shadow_run',
+        'ours': 'public.model_forecast_ptf', 'meteo': 'public.meteologica_forecast',
+        'days': 14, 'start': pd.Timestamp('2026-12-05')},
+    2: {'forecast': 'ptf_shadow_forecast_d2', 'run': 'ptf_shadow_run_d2',
+        'ours': 'public.model_forecast_sfc', 'meteo': 'public."meteologica_forecast_d+2"',
+        'days': 28, 'start': pd.Timestamp('2026-12-11')},
+}
 FORECASTS = {'new': 'p50', 'ours': 'ours', 'meteo': 'meteo'}
-# First delivery day forecast by the fixed job. The 2026-12-04 rows were issued with
-# empty price-history inputs (a feature-building bug fixed on 2026-12-03); they stay
-# in the table as issued but are not scored.
-SHADOW_START = pd.Timestamp('2026-12-05')
 
 
 @ptf_shadow_bp.route('/shadow/ptf')
@@ -52,36 +64,39 @@ def _metrics(df, col, lo=None, hi=None):
     return out
 
 
-def _shadow_rows(start, end):
+def _exists(c, name):
+    """Whether the job has created this table yet (it creates them on its first run)."""
+    return c.execute(text('SELECT to_regclass(:name) IS NOT NULL'), {'name': f'public.{name}'}).scalar()
+
+
+def _shadow_rows(h, start, end):
     """Official live forecasts at the 10:00 cut-off for delivery hours in [start, end)."""
     with db.engine.connect() as c:
-        exists = c.execute(text("SELECT to_regclass('public.ptf_shadow_forecast') IS NOT NULL")).scalar()
-        if not exists:
+        if not _exists(c, h['forecast']):
             return pd.DataFrame(columns=['time', 'p10', 'p50', 'p90', 'degraded', 'model'])
-        return pd.read_sql(text("""
+        return pd.read_sql(text(f"""
             SELECT target_time AS time, p10, p50, p90, degraded, model
-            FROM ptf_shadow_forecast
+            FROM {h['forecast']}
             WHERE cutoff_hour = 10 AND official AND source = 'live'
               AND target_time >= :start AND target_time < :end
             ORDER BY target_time"""), c, params={'start': start, 'end': end})
 
 
-def _latest_rows(today):
+def _latest_rows(h, today):
     """Official forecasts for today and later, every cut-off; the route keeps the newest day."""
     with db.engine.connect() as c:
-        exists = c.execute(text("SELECT to_regclass('public.ptf_shadow_forecast') IS NOT NULL")).scalar()
-        if not exists:
+        if not _exists(c, h['forecast']):
             return pd.DataFrame(columns=['time', 'cutoff_hour', 'issue_time', 'p10', 'p50', 'p90', 'degraded', 'model'])
-        return pd.read_sql(text("""
+        return pd.read_sql(text(f"""
             SELECT target_time AS time, cutoff_hour, issue_time, p10, p50, p90, degraded, model
-            FROM ptf_shadow_forecast
+            FROM {h['forecast']}
             WHERE official AND source = 'live' AND target_time >= :today
             ORDER BY target_time"""), c, params={'today': today})
 
 
-def _latest(today, actual, ours, meteo):
+def _latest(h, today, actual, ours, meteo):
     """The newest delivery day's forecast, from the 10:00 run when it has run, else the 07:00 one."""
-    rows = _latest_rows(today)
+    rows = _latest_rows(h, today)
     if rows.empty:
         return None
     rows['time'] = pd.to_datetime(rows['time'])
@@ -107,28 +122,27 @@ def _latest(today, actual, ours, meteo):
     }
 
 
-def _runs(limit=14):
+def _runs(h, limit=14):
     with db.engine.connect() as c:
-        exists = c.execute(text("SELECT to_regclass('public.ptf_shadow_run') IS NOT NULL")).scalar()
-        if not exists:
+        if not _exists(c, h['run']):
             return []
-        rows = c.execute(text("""
+        rows = c.execute(text(f"""
             SELECT started_at, delivery_day, cutoff_hour, status, official_model, ours_present,
                    duration_s, notes
-            FROM ptf_shadow_run ORDER BY started_at DESC LIMIT :n"""), {'n': limit}).mappings().all()
+            FROM {h['run']} ORDER BY started_at DESC LIMIT :n"""), {'n': limit}).mappings().all()
     return [{**r, 'started_at': r['started_at'].strftime('%Y-%m-%d %H:%M'),
              'delivery_day': r['delivery_day'].isoformat(),
              'notes': (r['notes'] or '')[:300]} for r in rows]
 
 
-def _benchmarks(start, end):
+def _benchmarks(h, start, end):
     with get_supabase_engine().connect() as c:
         params = {'start': start, 'end': end}
         actual = pd.read_sql(text('SELECT date AS time, price AS actual FROM epias.ptf '
                                   'WHERE date >= :start AND date < :end'), c, params=params)
-        ours = pd.read_sql(text('SELECT date AS time, best_price AS ours FROM public.model_forecast_ptf '
+        ours = pd.read_sql(text(f"SELECT date AS time, best_price AS ours FROM {h['ours']} "
                                 'WHERE date >= :start AND date < :end'), c, params=params)
-        meteo = pd.read_sql(text('SELECT date AS time, avg_price AS meteo FROM public.meteologica_forecast '
+        meteo = pd.read_sql(text(f"SELECT date AS time, avg_price AS meteo FROM {h['meteo']} "
                                  'WHERE date >= :start AND date < :end'), c, params=params)
     for df in (actual, ours, meteo):
         df['time'] = pd.to_datetime(df['time'])
@@ -139,14 +153,18 @@ def _benchmarks(start, end):
 @login_required
 def data():
     try:
-        days = request.args.get('days', PROMOTION_DAYS, type=int)
+        horizon = request.args.get('horizon', 1, type=int)
+        if horizon not in HORIZONS:
+            horizon = 1
+        h = HORIZONS[horizon]
+        days = request.args.get('days', h['days'], type=int)
         days = max(1, min(days, 120))
         today = pd.Timestamp.now(tz='Europe/Istanbul').tz_localize(None).normalize()
-        end = today + timedelta(days=2)          # includes tomorrow's forecast, not yet scored
-        start = max(today + timedelta(days=1) - timedelta(days=days), SHADOW_START)
+        end = today + timedelta(days=1 + horizon)   # includes the forecasts not yet scored
+        start = max(today + timedelta(days=1) - timedelta(days=days), h['start'])
 
-        shadow = _shadow_rows(start, end)
-        actual, ours, meteo = _benchmarks(start, end)
+        shadow = _shadow_rows(h, start, end)
+        actual, ours, meteo = _benchmarks(h, start, end)
         shadow['time'] = pd.to_datetime(shadow['time'])
         df = shadow.merge(actual, on='time', how='left').merge(ours, on='time', how='left') \
                    .merge(meteo, on='time', how='left')
@@ -170,22 +188,23 @@ def data():
             lowest_error = summary['new']['wmape'] < min(summary['ours']['wmape'], summary['meteo']['wmape'])
             most_days_best = best_days['new'] > max(best_days['ours'], best_days['meteo'])
             promotion = {
-                'days': len(daily), 'needed_days': PROMOTION_DAYS, 'best_days': best_days,
+                'days': len(daily), 'needed_days': h['days'], 'best_days': best_days,
                 'lowest_error': lowest_error, 'most_days_best': most_days_best,
-                'met': len(daily) >= PROMOTION_DAYS and lowest_error and most_days_best,
+                'met': len(daily) >= h['days'] and lowest_error and most_days_best,
             }
 
         def col(name):
             return [None if pd.isna(v) else round(float(v), 2) for v in df[name]]
 
         return jsonify({
+            'horizon': horizon,
             'start': start.strftime('%Y-%m-%d'), 'end': (end - timedelta(days=1)).strftime('%Y-%m-%d'),
             'summary': summary, 'daily': daily, 'promotion': promotion,
-            'latest': _latest(today, actual, ours, meteo),
+            'latest': _latest(h, today, actual, ours, meteo),
             'hourly': {'time': df['time'].dt.strftime('%Y-%m-%d %H:%M').tolist(), 'actual': col('actual'),
                        'p10': col('p10'), 'p50': col('p50'), 'p90': col('p90'),
                        'ours': col('ours'), 'meteo': col('meteo')},
-            'runs': _runs(),
+            'runs': _runs(h),
         })
     except Exception as e:
         return api_error('ptf_shadow.data', e)

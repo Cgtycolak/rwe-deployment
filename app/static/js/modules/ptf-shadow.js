@@ -70,8 +70,9 @@ function renderChart(data) {
     const box = document.getElementById('shadow-chart');
     const h = data.hourly;
     if (!h.time.length) {
+        const target = data.horizon === 1 ? 'the next day' : 'the day after next';
         box.replaceChildren(el('div', null, 'placeholder-note'));
-        box.firstChild.append(el('p', 'No live forecasts yet. The first one is written at about 09:55 for the next day.'));
+        box.firstChild.append(el('p', `No live forecasts yet. The first one is written at about 09:55 for ${target}.`));
         return;
     }
     box.replaceChildren();
@@ -125,7 +126,7 @@ function renderLatest(data) {
     }
     const day = new Date(`${f.day}T00:00:00`).toLocaleDateString('en-GB',
         { weekday: 'long', day: 'numeric', month: 'long' });
-    title.textContent = `Forecast for ${day}`;
+    title.textContent = `D+${data.horizon} forecast for ${day}`;
     const run = `${String(f.cutoff_hour).padStart(2, '0')}:00`;
     const notes = [
         `Issued ${f.issued} by the ${run} run.`,
@@ -161,12 +162,20 @@ function renderRuns(data) {
         rows.length ? rows : [['No runs yet', '', '', '', '', '']]);
 }
 
-async function load(days) {
+// Period buttons per horizon; the first is the promotion rule's length
+const PERIODS = { 1: [14, 30, 90], 2: [28, 60, 90] };
+const state = { horizon: 1, days: PERIODS[1][0] };
+let loadSeq = 0;
+
+async function load() {
     const box = document.getElementById('shadow-chart');
+    const seq = ++loadSeq;
     try {
-        const res = await fetch(`${endpoints.data}?days=${days}`, { credentials: 'same-origin' });
+        const res = await fetch(`${endpoints.data}?horizon=${state.horizon}&days=${state.days}`,
+            { credentials: 'same-origin' });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
+        if (seq !== loadSeq) return;   // a newer choice is loading
         renderLatest(data);
         renderStats(data);
         renderBoard(data);
@@ -174,17 +183,49 @@ async function load(days) {
         renderDaily(data);
         renderRuns(data);
     } catch (err) {
+        if (seq !== loadSeq) return;
         console.error(err);
         box.replaceChildren(el('div', null, 'placeholder-note is-error'));
         box.firstChild.append(el('p', 'The scoreboard could not be loaded. Reload the page to try again.'));
     }
 }
 
+function press(group, btn) {
+    group.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b === btn)));
+}
+
+function setHorizon(horizon) {
+    state.horizon = horizon;
+    state.days = PERIODS[horizon][0];
+    const group = document.getElementById('shadow-horizon');
+    press(group, group.querySelector(`button[data-horizon="${horizon}"]`));
+    document.querySelectorAll('.shadow-rule[data-horizon]').forEach((p) => {
+        p.hidden = Number(p.dataset.horizon) !== horizon;
+    });
+    const periods = document.getElementById('shadow-period');
+    periods.replaceChildren(...PERIODS[horizon].map((d, i) => {
+        const b = el('button', `Last ${d} days`);
+        b.type = 'button';
+        b.dataset.days = d;
+        b.setAttribute('aria-pressed', String(i === 0));
+        return b;
+    }));
+    // #d2 links straight to the D+2 board
+    history.replaceState(null, '', horizon === 2 ? '#d2' : window.location.pathname + window.location.search);
+    load();
+}
+
+document.getElementById('shadow-horizon').addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-horizon]');
+    if (btn && Number(btn.dataset.horizon) !== state.horizon) setHorizon(Number(btn.dataset.horizon));
+});
+
 document.getElementById('shadow-period').addEventListener('click', (e) => {
     const btn = e.target.closest('button[data-days]');
     if (!btn) return;
-    btn.parentElement.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b === btn)));
-    load(Number(btn.dataset.days));
+    press(btn.parentElement, btn);
+    state.days = Number(btn.dataset.days);
+    load();
 });
 
-load(14);
+setHorizon(window.location.hash === '#d2' ? 2 : 1);

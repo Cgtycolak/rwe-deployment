@@ -16,10 +16,21 @@
         <header class="page-head">
             <a class="back-link" href="{{ url_for('pages.index') }}">Back to the dashboard</a>
             <h2>PTF model: shadow scoreboard</h2>
-            <p>The new D+1 PTF model's official 10:00 forecast next to the dashboard's other D+1
-               forecasts, "Our model" and Meteologica, all scored the same way on the hours they all
-               have. Not shown anywhere else on the dashboard until the promotion rule is met.</p>
+            <p>The new PTF model's official 10:00 forecasts, for tomorrow (D+1) and the day after (D+2),
+               next to the dashboard's other forecasts for the same day, "Our model" and Meteologica, all
+               scored the same way on the hours they all have. Not shown anywhere else on the dashboard
+               until the promotion rule is met.</p>
         </header>
+
+        <div class="toolbar">
+            <div class="field">
+                <span class="field-label">Forecast</span>
+                <div class="segmented" id="shadow-horizon" role="group" aria-label="Forecast horizon">
+                    <button type="button" data-horizon="1" aria-pressed="true">D+1 (tomorrow)</button>
+                    <button type="button" data-horizon="2" aria-pressed="false">D+2 (day after)</button>
+                </div>
+            </div>
+        </div>
 
         <section aria-labelledby="shadow-latest-title">
             <h3 id="shadow-latest-title" class="section-title">Latest forecast</h3>
@@ -32,6 +43,7 @@
         <div class="toolbar">
             <div class="field">
                 <span class="field-label">Period</span>
+                <!-- Buttons are set per horizon by ptf-shadow.js (PERIODS) -->
                 <div class="segmented" id="shadow-period" role="group" aria-label="Period">
                     <button type="button" data-days="14" aria-pressed="true">Last 14 days</button>
                     <button type="button" data-days="30" aria-pressed="false">Last 30 days</button>
@@ -42,9 +54,14 @@
 
         <section aria-labelledby="shadow-promotion-title">
             <h3 id="shadow-promotion-title" class="section-title">Promotion rule</h3>
-            <p class="shadow-rule">Over 14 live days: the lowest WMAPE of all the forecasts, and the closest
-               forecast on more of those days than any other. Scored from 5 December 2026; the 4 December
-               forecast was issued with a since-fixed input bug.</p>
+            <p class="shadow-rule" data-horizon="1">Over 14 live days: the lowest WMAPE of all the D+1
+               forecasts, and the closest forecast on more of those days than any other. Scored from
+               5 December 2026; the 4 December forecast was issued with a since-fixed input bug.</p>
+            <p class="shadow-rule" data-horizon="2" hidden>Over 28 live days: the lowest WMAPE of all the
+               D+2 forecasts, and the closest forecast on more of those days than any other. Two days ahead
+               every forecast is the closest on fewer days, so 14 days would too often fail a model that is
+               better over a month. Scored from 11 December 2026. That first forecast was issued at 11:20 on
+               9 December, after the 10:00 cut-off but only from inputs issued before it.</p>
             <dl class="stat-row" id="shadow-stats"></dl>
         </section>
 
