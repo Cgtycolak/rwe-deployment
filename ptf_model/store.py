@@ -101,11 +101,15 @@ def log_run(eng, horizon=1, **run):
                     :input_age_max_h, :ours_present, :duration_s)"""), run)
 
 
-def past_forecasts(eng, model, start, end, horizon=1):
-    """Stored 10:00 forecasts of one model for delivery hours in [start, end)."""
+def past_forecasts(eng, model, start, end, horizon=1, cutoff_hour=10):
+    """Stored forecasts of one model at one cut-off for delivery hours in [start, end).
+
+    D+1 calibrates on its 10:00 forecasts, also for the 07:00 run; D+2 on its 14:00 ones.
+    """
+    cutoff_hour = 10 if horizon == 1 else cutoff_hour
     with eng.connect() as c:
         return pd.read_sql(text(f"""
             SELECT target_time AS time, p10_raw AS p10, p50, p90_raw AS p90
             FROM {TABLES[horizon][0]}
-            WHERE model = :model AND cutoff_hour = 10 AND target_time >= :start AND target_time < :end
-            ORDER BY target_time"""), c, params={'model': model, 'start': start, 'end': end})
+            WHERE model = :model AND cutoff_hour = :cutoff AND target_time >= :start AND target_time < :end
+            ORDER BY target_time"""), c, params={'model': model, 'cutoff': cutoff_hour, 'start': start, 'end': end})

@@ -21,7 +21,7 @@ if __package__ in (None, ''):
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from ptf_model.build import features_path
 from ptf_model.model import PtfModel, Variant
-from ptf_model.settings import DATA, OFFICIAL_CUTOFF
+from ptf_model.settings import DATA, OFFICIAL_CUTOFF, price_lag
 
 VALIDATION = ('2026-06-01', '2026-08-31')
 GATE = ('2026-09-01', '2026-11-30')
@@ -39,15 +39,16 @@ def load(cutoff=OFFICIAL_CUTOFF, horizon=1):
     return df.merge(bench, on='time', how='left')
 
 
-def walk_forward(df, variant, start, end, retrain_every=1, quantiles=(0.1, 0.5, 0.9), horizon=1):
-    """Forecast days start..end. A day D forecast `horizon` days ahead trains on the days
-    whose price was out at its cut-off: up to D-1 for D+1, up to D-2 for D+2."""
+def walk_forward(df, variant, start, end, retrain_every=1, quantiles=(0.1, 0.5, 0.9), lag=1):
+    """Forecast days start..end. A day D trains on the days whose price was out at its
+    cut-off, up to D-`lag` (settings.price_lag): D-1 for D+1, and for D+2 at 14:00;
+    D-2 for D+2 at 10:00."""
     days = pd.date_range(start, end, freq='D')
     preds = []
     for i in range(0, len(days), retrain_every):
         as_of = days[i]
         block = days[i:i + retrain_every]
-        known = as_of - pd.Timedelta(days=horizon - 1)
+        known = as_of - pd.Timedelta(days=lag - 1)
         train = df[(df['day'] < known) & df['ptf'].notna() & (df['day'] >= '2023-01-08')]
         test = df[df['day'].isin(block)]
         if test.empty:
@@ -62,13 +63,13 @@ def walk_forward(df, variant, start, end, retrain_every=1, quantiles=(0.1, 0.5, 
 CALIBRATION_DAYS = 28
 
 
-def calibrate(preds, actuals, days=CALIBRATION_DAYS, horizon=1):
+def calibrate(preds, actuals, days=CALIBRATION_DAYS, lag=1):
     """Shift each day's P10/P90 by how far the bands of the previous `days` days missed.
 
     For day D: lower shift = 90th percentile of (p10 - actual) over D-days..D-1,
     upper shift = 90th percentile of (actual - p90). Only past forecasts and
     published prices are used, so the live job can do the same each morning
-    (for D+2 the window ends a day earlier, at the last published price).
+    (with lag 2 the window ends a day earlier, at the last published price).
     """
     p = preds.merge(actuals[['time', 'ptf', 'cap']], on='time', how='left')
     p['day'] = p['time'].dt.normalize()
@@ -77,7 +78,7 @@ def calibrate(preds, actuals, days=CALIBRATION_DAYS, horizon=1):
     daily_days = sorted(p['day'].unique())
     shifts = {}
     for d in daily_days:
-        end = d - pd.Timedelta(days=horizon - 1)
+        end = d - pd.Timedelta(days=lag - 1)
         past = p[(p['day'] < end) & (p['day'] >= end - pd.Timedelta(days=days))].dropna(subset=['ptf'])
         if past['day'].nunique() < days // 2:
             continue
@@ -154,19 +155,21 @@ WORKERS = int(os.getenv('PTF_WORKERS', '2'))
 THREADS_PER_WORKER = 2
 
 
-def _in_worker(fn, horizon, *args):
-    """Run one variant in a worker process; LightGBM scales poorly past 2 threads on ~35k rows."""
+def _in_worker(fn, setup, *args):
+    """Run one variant in a worker process; LightGBM scales poorly past 2 threads on ~35k rows.
+    setup: (horizon, cut-off hour)."""
     import ptf_model.model as model_mod
     model_mod.LGB_PARAMS['n_jobs'] = THREADS_PER_WORKER
     t0 = time.time()
-    out = fn(load(horizon=horizon), *args, horizon=horizon)
+    horizon, cutoff = setup
+    out = fn(load(cutoff, horizon), *args, lag=price_lag(horizon, cutoff))
     print(f'{args[0].name}: {time.time() - t0:.0f}s', flush=True)
     return out
 
 
-def _sweep_one(df, v, horizon=1):
+def _sweep_one(df, v, lag=1):
     # 'avg' fits both models, so the tree-only and ridge-only answers come from the same run
-    p = walk_forward(df, v, *VALIDATION, retrain_every=7, quantiles=(0.5,), horizon=horizon)
+    p = walk_forward(df, v, *VALIDATION, retrain_every=7, quantiles=(0.5,), lag=lag)
     m = df[['time', 'ptf', 'cap']].merge(p, on='time')
     rows = []
     for vv, col in ((v, 'p50'), (v.with_(point='lgb'), 'lgb50'), (v.with_(point='ridge'), 'ridge50')):
@@ -176,29 +179,30 @@ def _sweep_one(df, v, horizon=1):
     return rows
 
 
-def _parallel(fn, variants, *args, horizon=1):
+def _parallel(fn, variants, *args, setup=(1, OFFICIAL_CUTOFF)):
     from concurrent.futures import ProcessPoolExecutor
     n = len(variants)
     with ProcessPoolExecutor(WORKERS) as ex:
-        return list(ex.map(_in_worker, [fn] * n, [horizon] * n, variants, *[[a] * n for a in args]))
+        return list(ex.map(_in_worker, [fn] * n, [setup] * n, variants, *[[a] * n for a in args]))
 
 
-def _prefix(horizon):
-    """Result files of D+1 keep their original names; other horizons get 'h2_' etc."""
-    return '' if horizon == 1 else f'h{horizon}_'
+def _prefix(setup):
+    """Result files of D+1 at 10:00 keep their original names; others get 'h2_', 'h2_c14_' etc."""
+    horizon, cutoff = setup
+    return ('' if horizon == 1 else f'h{horizon}_') + ('' if cutoff == OFFICIAL_CUTOFF else f'c{cutoff}_')
 
 
-def sweep(df, horizon=1):
+def sweep(df, setup=(1, OFFICIAL_CUTOFF)):
     """Every variant on the validation window, weekly retrain, median only (fast)."""
     variants = []
     for scale in ('tl', 'rel'):
         for meteo in (False, True):
             for hl in (60.0, 120.0, 240.0, np.inf):
                 variants.append(Variant(scale=scale, meteo=meteo, half_life=hl, point='avg'))
-    rows = [r for rs in _parallel(_sweep_one, variants, horizon=horizon) for r in rs]
+    rows = [r for rs in _parallel(_sweep_one, variants, setup=setup) for r in rs]
     res = pd.DataFrame(rows).sort_values('wmape')
     RESULTS.mkdir(parents=True, exist_ok=True)
-    res.to_csv(RESULTS / f'{_prefix(horizon)}sweep_validation.csv', index=False)
+    res.to_csv(RESULTS / f'{_prefix(setup)}sweep_validation.csv', index=False)
     print(res[['variant', 'wmape', 'mae', 'rmse', 'mae_normal', 'mae_cap', 'mae_zero']].to_string(index=False))
     return res
 
@@ -221,16 +225,17 @@ def best_per_meteo(sweep_res):
     return out
 
 
-def gate(df, variants, window=GATE, retrain_every=1, tag='gate', horizon=1):
+def gate(df, variants, window=GATE, retrain_every=1, tag='gate', setup=(1, OFFICIAL_CUTOFF)):
     RESULTS.mkdir(parents=True, exist_ok=True)
-    tag = _prefix(horizon) + tag
+    tag = _prefix(setup) + tag
+    lag = price_lag(*setup)
     preds = {}
     # The band calibration needs the previous weeks' forecasts, so start that much earlier
-    warm = (pd.Timestamp(window[0]) - pd.Timedelta(days=CALIBRATION_DAYS + horizon - 1)).strftime('%Y-%m-%d')
-    raws = _parallel(walk_forward, variants, warm, window[1], retrain_every, horizon=horizon)
+    warm = (pd.Timestamp(window[0]) - pd.Timedelta(days=CALIBRATION_DAYS + lag - 1)).strftime('%Y-%m-%d')
+    raws = _parallel(walk_forward, variants, warm, window[1], retrain_every, setup=setup)
     for v, p in zip(variants, raws):
         p.to_parquet(RESULTS / f'{tag}_raw_{v.name.replace(" ", "_").replace("=", "")}.parquet', index=False)
-        p = calibrate(p, df, horizon=horizon)
+        p = calibrate(p, df, lag=lag)
         preds[f'NEW {v.name}'] = p[p['time'] >= window[0]]
     board, common = scoreboard(df, preds, *window)
     RESULTS.mkdir(parents=True, exist_ok=True)
@@ -245,19 +250,22 @@ if __name__ == '__main__':
     ap = argparse.ArgumentParser()
     ap.add_argument('cmd', choices=['sweep', 'gate', 'safety'])
     ap.add_argument('--horizon', type=int, default=1, choices=(1, 2))
+    ap.add_argument('--cutoff', type=int, default=OFFICIAL_CUTOFF, choices=(10, 14),
+                    help='D+2 runs at 14:00 (settings.D2_CUTOFF); 10 is the earlier D+2 setup')
     args = ap.parse_args()
-    h = args.horizon
-    data = load(horizon=h)
+    setup = (args.horizon, args.cutoff)
+    price_lag(*setup)   # refuses a setup that would know its own price
+    data = load(args.cutoff, args.horizon)
     if args.cmd == 'sweep':
-        sweep(data, horizon=h)
+        sweep(data, setup)
     else:
-        res = pd.read_csv(RESULTS / f'{_prefix(h)}sweep_validation.csv')
+        res = pd.read_csv(RESULTS / f'{_prefix(setup)}sweep_validation.csv')
         # D+1 scored one variant per family; D+2 scores the best with and without
         # Meteologica's price, which is what the live job runs
-        chosen = best_per_family(res) if h == 1 else best_per_meteo(res)
+        chosen = best_per_family(res) if args.horizon == 1 else best_per_meteo(res)
         print('chosen on validation:', [v.name for v in chosen])
-        (RESULTS / f'{_prefix(h)}chosen.json').write_text(json.dumps([v.__dict__ for v in chosen], default=str))
+        (RESULTS / f'{_prefix(setup)}chosen.json').write_text(json.dumps([v.__dict__ for v in chosen], default=str))
         if args.cmd == 'gate':
-            gate(data, chosen, horizon=h)
+            gate(data, chosen, setup=setup)
         else:
-            gate(data, chosen, window=SAFETY, retrain_every=7, tag='safety', horizon=h)
+            gate(data, chosen, window=SAFETY, retrain_every=7, tag='safety', setup=setup)

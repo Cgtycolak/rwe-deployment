@@ -71,8 +71,9 @@ function renderChart(data) {
     const h = data.hourly;
     if (!h.time.length) {
         const target = data.horizon === 1 ? 'the next day' : 'the day after next';
+        const at = `${String(data.scored_cutoff - 1).padStart(2, '0')}:55`;
         box.replaceChildren(el('div', null, 'placeholder-note'));
-        box.firstChild.append(el('p', `No live forecasts yet. The first one is written at about 09:55 for ${target}.`));
+        box.firstChild.append(el('p', `No live forecasts yet. The first one is written at about ${at} for ${target}.`));
         return;
     }
     box.replaceChildren();
@@ -127,11 +128,12 @@ function renderLatest(data) {
     const day = new Date(`${f.day}T00:00:00`).toLocaleDateString('en-GB',
         { weekday: 'long', day: 'numeric', month: 'long' });
     title.textContent = `D+${data.horizon} forecast for ${day}`;
-    const run = `${String(f.cutoff_hour).padStart(2, '0')}:00`;
+    const hh = (h) => `${String(h).padStart(2, '0')}:00`;
+    const scored = data.scored_cutoff;
     const notes = [
-        `Issued ${f.issued} by the ${run} run.`,
-        f.cutoff_hour === 10 ? 'This is the forecast that is scored.'
-            : 'The 10:00 run updates it at about 09:55; that one is scored.',
+        `Issued ${f.issued} by the ${hh(f.cutoff_hour)} run.`,
+        f.cutoff_hour === scored ? 'This is the forecast that is scored.'
+            : `The ${hh(scored)} run updates it at about ${String(scored - 1).padStart(2, '0')}:55; that one is scored.`,
         'P10 and P90: the price should fall between them in 8 hours out of 10.',
     ];
     if (f.fallback) notes.push('Meteologica\'s price forecast was missing, so the model without it was used.');

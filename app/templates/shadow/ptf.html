@@ -16,10 +16,10 @@
         <header class="page-head">
             <a class="back-link" href="{{ url_for('pages.index') }}">Back to the dashboard</a>
             <h2>PTF model: shadow scoreboard</h2>
-            <p>The new PTF model's official 10:00 forecasts, for tomorrow (D+1) and the day after (D+2),
-               next to the dashboard's other forecasts for the same day, "Our model" and Meteologica, all
-               scored the same way on the hours they all have. Not shown anywhere else on the dashboard
-               until the promotion rule is met.</p>
+            <p>The new PTF model's official forecasts, for tomorrow (D+1, made at 10:00) and the day after
+               (D+2, made at 14:00 once tomorrow's price is out), next to the dashboard's other forecasts for
+               the same day, "Our model" and Meteologica, all scored the same way on the hours they all have.
+               Not shown anywhere else on the dashboard until the promotion rule is met.</p>
         </header>
 
         <div class="toolbar">
@@ -58,10 +58,9 @@
                forecasts, and the closest forecast on more of those days than any other. Scored from
                5 December 2026; the 4 December forecast was issued with a since-fixed input bug.</p>
             <p class="shadow-rule" data-horizon="2" hidden>Over 28 live days: the lowest WMAPE of all the
-               D+2 forecasts, and the closest forecast on more of those days than any other. Two days ahead
-               every forecast is the closest on fewer days, so 14 days would too often fail a model that is
-               better over a month. Scored from 11 December 2026. That first forecast was issued at 11:20 on
-               9 December, after the 10:00 cut-off but only from inputs issued before it.</p>
+               D+2 forecasts, and the closest forecast on more of those days than any other. The scored D+2
+               forecast is the 14:00 one, made after the day-ahead auction so it knows the next day's price.
+               Scored from 11 December 2026.</p>
             <dl class="stat-row" id="shadow-stats"></dl>
         </section>
 

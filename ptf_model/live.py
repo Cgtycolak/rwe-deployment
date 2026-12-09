@@ -12,12 +12,14 @@ Each run:
 5. inserts the 24 hours of the delivery day for both models, never overwriting
    earlier rows.
 
-The 10:00 job then forecasts D+2 from the inputs it has just fetched (horizon=2,
-refresh=False): D-1's price is not out yet, so it trains up to D-2 and its own
-models and tables (store.TABLES) are kept apart from D+1's.
+D+2 runs at 13:58 (cut-off 14:00, settings.D2_CUTOFF), after the day-ahead auction,
+so it knows the same prices as D+1 does at 10:00. The auction result is announced by
+about 13:15, but EPIAS's transparency service, which this job reads, showed D-1's
+price only at about 14:00 on 2026-12-09; so after fetching Meteologica's issues the
+run checks for it every minute for up to 40 minutes. D+2 has its own models and tables (store.TABLES), kept apart from D+1's.
 
     python -m ptf_model.live --cutoff 10 --dry-run               # everything except the DB writes
-    python -m ptf_model.live --cutoff 10 --horizon 2 --replay 2026-11-30
+    python -m ptf_model.live --cutoff 14 --horizon 2 --replay 2026-11-30
 """
 import argparse
 import os
@@ -34,15 +36,19 @@ if __package__ in (None, ''):
 from ptf_model import build, sources, store, xtraders
 from ptf_model.backtest import CALIBRATION_DAYS, calibrate
 from ptf_model.model import PtfModel, Variant
-from ptf_model.settings import LIVE_ISSUES, UTC_OFFSET_HOURS, VINTAGES, XTRADERS_CONTENTS
+from ptf_model.settings import D2_CUTOFF, LIVE_ISSUES, UTC_OFFSET_HOURS, VINTAGES, XTRADERS_CONTENTS, price_lag
 
-MODEL_VERSION = {1: 'v1-2026-12', 2: 'v1-d2-2026-12'}
+# 'v1-d2-2026-12' was D+2 at the 10:00 cut-off (one forecast, for 2026-12-11)
+MODEL_VERSION = {1: 'v1-2026-12', 2: 'v2-d2-c14-2026-12'}
+# Wait for D-1's price this long when a cut-off after the auction finds it missing
+PTF_WAIT_TRIES, PTF_WAIT_S = 40, 60
 # Per horizon: chosen on the Jun-Aug 2026 validation window, passed the Sep-Nov 2026 gate
+# (D+2 at its 14:00 cut-off)
 MODELS = {
     1: {'main': Variant(scale='rel', meteo=True, half_life=120.0, point='avg'),
         'no_meteo': Variant(scale='rel', meteo=False, half_life=60.0, point='lgb')},
-    2: {'main': Variant(scale='rel', meteo=True, half_life=120.0, point='avg'),
-        'no_meteo': Variant(scale='tl', meteo=False, half_life=120.0, point='lgb')},
+    2: {'main': Variant(scale='rel', meteo=True, half_life=240.0, point='avg'),
+        'no_meteo': Variant(scale='tl', meteo=False, half_life=60.0, point='lgb')},
 }
 CORE_INPUTS = ['demand', 'wind', 'pv_licensed', 'pv_unlicensed', 'hydro_dam', 'hydro_ror']
 # An input older than this at the cut-off marks the forecast as degraded
@@ -113,13 +119,32 @@ def sources_supabase_engine():
                          connect_args={'options': '-c default_transaction_read_only=on', 'connect_timeout': 15})
 
 
-def forecast(df, day, eng=None, horizon=1):
+def wait_for_ptf(day, notes):
+    """Re-fetch prices until all 24 hours of `day` are published, for up to 40 minutes.
+    One EPIAS login for the whole wait: logging in on every try risks its login limit."""
+    from ptf_model.settings import DATA
+    session = sources.epias_session()
+    for i in range(PTF_WAIT_TRIES + 1):
+        recent = sources.fetch_ptf(session, start=date.today() - timedelta(days=2))
+        ptf = sources._merge(DATA / 'ptf.parquet', recent, 'time')
+        if (ptf['time'].dt.normalize() == pd.Timestamp(day)).sum() >= 24:
+            if i:
+                notes.append(f'waited {i * PTF_WAIT_S // 60} min for the PTF of {day}')
+            return True
+        if i < PTF_WAIT_TRIES:
+            time.sleep(PTF_WAIT_S)
+    notes.append(f'PTF of {day} not published by {istanbul_now():%H:%M}')
+    return False
+
+
+def forecast(df, day, eng=None, horizon=1, cutoff_hour=10):
     """Train both models on the days whose price was out and forecast `day`.
 
     Same split as backtest.walk_forward. Returns {model: DataFrame}.
     """
     day = pd.Timestamp(day)
-    known = day - timedelta(days=horizon - 1)
+    lag = price_lag(horizon, cutoff_hour)
+    known = day - timedelta(days=lag - 1)
     train = df[(df['day'] < known) & df['ptf'].notna() & (df['day'] >= '2023-01-08')]
     rows = df[df['day'] == day]
     if len(rows) != 24:
@@ -130,11 +155,12 @@ def forecast(df, day, eng=None, horizon=1):
         p['time'] = rows['time'].to_numpy()
         raw = p[['time', 'p10', 'p50', 'p90']].copy()
         if eng is not None:
-            past = store.past_forecasts(eng, name, known - timedelta(days=CALIBRATION_DAYS), day, horizon)
+            past = store.past_forecasts(eng, name, known - timedelta(days=CALIBRATION_DAYS), day, horizon,
+                                        cutoff_hour)
             both = pd.concat([past, raw], ignore_index=True)
         else:
             both = raw
-        cal = calibrate(both, df, horizon=horizon)
+        cal = calibrate(both, df, lag=lag)
         cal = cal[cal['time'].isin(raw['time'])].reset_index(drop=True)
         cal['p10_raw'] = raw['p10'].to_numpy()
         cal['p90_raw'] = raw['p90'].to_numpy()
@@ -176,20 +202,24 @@ def run(cutoff_hour, dry_run=False, replay_day=None, horizon=1, refresh=True):
         if replay_day is None and refresh:
             refresh_meteologica(notes)
             sources.refresh_recent()
+            if price_lag(horizon, cutoff_hour) < horizon:
+                # A cut-off after the auction: D-1's price is an input, wait for it
+                wait_for_ptf(day - timedelta(days=1), notes)
         present = ours_present(day, horizon)
         df = build.build(cutoff_hour, as_of_day=day, horizon=horizon)
         rows = df[df['day'] == pd.Timestamp(day)]
         degraded, health, meteo_ok, age_max = input_health(rows)
         notes += health
-        preds = forecast(df, day, eng, horizon)
+        preds = forecast(df, day, eng, horizon, cutoff_hour)
         official = 'main' if meteo_ok else 'no_meteo'
         status = 'dry_run' if dry_run else ('degraded' if degraded else 'ok')
         records = []
+        issued = istanbul_now()   # after any wait for prices: when the forecast was made
         for name, p in preds.items():
             for r in p.itertuples():
                 records.append({
                     'target_time': r.time.to_pydatetime(), 'cutoff_hour': cutoff_hour, 'model': name,
-                    'official': name == official, 'issue_time': started,
+                    'official': name == official, 'issue_time': issued,
                     'p10': float(r.p10), 'p50': float(r.p50), 'p90': float(r.p90),
                     'p10_raw': float(r.p10_raw), 'p90_raw': float(r.p90_raw),
                     'degraded': degraded, 'source': 'live', 'model_version': MODEL_VERSION[horizon]})
@@ -214,13 +244,13 @@ def run(cutoff_hour, dry_run=False, replay_day=None, horizon=1, refresh=True):
 
 if __name__ == '__main__':
     ap = argparse.ArgumentParser()
-    ap.add_argument('--cutoff', type=int, choices=[7, 10], required=True)
+    ap.add_argument('--cutoff', type=int, choices=[7, 10, D2_CUTOFF], required=True)
     ap.add_argument('--horizon', type=int, choices=[1, 2], default=1)
     ap.add_argument('--dry-run', action='store_true')
     ap.add_argument('--replay', help='YYYY-MM-DD: forecast this past day as of its cut-off (implies --dry-run)')
     args = ap.parse_args()
-    if args.horizon == 2 and args.cutoff != 10:
-        ap.error('D+2 is forecast only at the 10:00 cut-off')
+    if (args.horizon == 2) != (args.cutoff == D2_CUTOFF):
+        ap.error(f'D+2 is forecast at the {D2_CUTOFF}:00 cut-off, D+1 at 07:00 or 10:00')
     from dotenv import load_dotenv
     from ptf_model.settings import ENV_FILE
     load_dotenv(ENV_FILE)

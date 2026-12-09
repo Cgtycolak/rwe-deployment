@@ -30,6 +30,21 @@ HISTORY_START = (2022, 12)
 # on D-1, Istanbul time. 10:00 is the official run, 07:00 the early one.
 CUTOFF_HOURS = (7, 10)
 OFFICIAL_CUTOFF = 10
+# D+2 is issued at 14:00 on D-2, after the day-ahead auction: EPIAS has published
+# D-1's PTF by about 13:15, so D+2 knows the same prices as D+1 does at 10:00.
+D2_CUTOFF = 14
+PTF_OUT_HOUR = 14
+
+
+def price_lag(horizon, cutoff_hour):
+    """Days from the delivery day back to the last PTF day published at the cut-off.
+
+    1 for D+1 at 10:00 and for D+2 at 14:00 (D-1's price is out), 2 for D+2 at 10:00.
+    """
+    lag = horizon - (1 if cutoff_hour >= PTF_OUT_HOUR else 0)
+    if lag < 1:
+        raise ValueError(f'D+{horizon} at {cutoff_hour}:00 would know its own price')
+    return lag
 
 # Maximum settlement price in force, TL/MWh, as (first delivery day, cap).
 # Read off epias.ptf: the days PTF first cleared at each new limit. Early 2023
