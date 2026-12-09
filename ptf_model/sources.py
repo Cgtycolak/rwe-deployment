@@ -84,8 +84,16 @@ def fetch_grf(session, start=START, end=None):
     return df.drop_duplicates('day').sort_values('day').reset_index(drop=True)
 
 
-def fetch_benchmarks():
-    """Stored D+1 PTF forecasts already on the dashboard: "Our model" and Meteologica."""
+BENCHMARK_TABLES = {
+    # horizon: ("Our model" table, Meteologica table), as the Forecast Performance tab reads them
+    1: ('public.model_forecast_ptf', 'public.meteologica_forecast'),
+    2: ('public.model_forecast_sfc', 'public."meteologica_forecast_d+2"'),
+}
+
+
+def fetch_benchmarks(horizon=1):
+    """Stored PTF forecasts already on the dashboard: "Our model" and Meteologica."""
+    ours_table, meteo_table = BENCHMARK_TABLES[horizon]
     from sqlalchemy import create_engine, text
     from sqlalchemy.engine import URL
     load_dotenv(ENV_FILE)
@@ -94,9 +102,9 @@ def fetch_benchmarks():
                         connect_args={'options': '-c default_transaction_read_only=on'})
     with eng.connect() as c:
         ours = pd.read_sql(text('select date as time, low_price as ours_p_low, best_price as ours, '
-                                'high_price as ours_p_high from public.model_forecast_ptf'), c)
+                                f'high_price as ours_p_high from {ours_table}'), c)
         meteo = pd.read_sql(text('select date as time, min_price as meteo_min, avg_price as meteo_avg, '
-                                 'max_price as meteo_max from public.meteologica_forecast'), c)
+                                 f'max_price as meteo_max from {meteo_table}'), c)
     eng.dispose()
     return ours.merge(meteo, on='time', how='outer').sort_values('time').reset_index(drop=True)
 

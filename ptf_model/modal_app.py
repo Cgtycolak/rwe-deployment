@@ -2,16 +2,19 @@
 
 Two scheduled runs a day, 10 minutes before each cut-off, so every input they
 fetch was issued before it: 06:50 (cut-off 07:00) and 09:50 (cut-off 10:00,
-the official forecast). Each run takes about a minute on 2 CPUs.
+the official forecast). Each run takes a few minutes on 2 CPUs. The 09:50 run
+also forecasts D+2 right after D+1, from the inputs it has just fetched.
 
     modal deploy -m ptf_model.modal_app                     # from the repo root, ptf_model venv
     modal run -m ptf_model.modal_app::dry_run               # tomorrow, no DB writes
+    modal run -m ptf_model.modal_app::dry_run --horizon 2   # the day after tomorrow
     modal run -m ptf_model.modal_app::dry_run --replay 2026-11-30
 
 Needs the Modal secret `rwe-ptf-model` (XTRADERS_USERNAME/PASSWORD, USERNAME/PASSWORD
 for EPIAS, SUPABASE_USER/PASSWORD, PTF_DB_URL = the Render Postgres URL) and the
 volume `rwe-ptf-model-data` holding vintages/, ptf.parquet and grf.parquet.
 """
+import traceback
 from pathlib import Path
 
 import modal
@@ -43,13 +46,14 @@ BASE = dict(image=image, secrets=[secret], volumes={'/data': volume}, cpu=2.0, m
 RUN = dict(BASE, max_containers=1, retries=modal.Retries(max_retries=2, initial_delay=60.0))
 
 
-def _run(cutoff, dry_run=False, replay=None):
+def _run(cutoff, dry_run=False, replay=None, horizon=1, refresh=True):
     from datetime import date
 
     from ptf_model import live
     volume.reload()
     try:
-        return live.run(cutoff, dry_run=dry_run, replay_day=date.fromisoformat(replay) if replay else None)
+        return live.run(cutoff, dry_run=dry_run, replay_day=date.fromisoformat(replay) if replay else None,
+                        horizon=horizon, refresh=refresh)
     finally:
         volume.commit()
 
@@ -61,14 +65,22 @@ def run_0700():
 
 @app.function(schedule=modal.Cron('50 9 * * *', timezone='Europe/Istanbul'), **RUN)
 def run_1000():
-    return _run(10)
+    status = _run(10)
+    # D+2 in the same container: no second refresh, so it stays cheap and its inputs are
+    # the ones fetched before 10:00. Its failure is logged in ptf_shadow_run_d2 and must
+    # not make Modal retry the D+1 run.
+    try:
+        _run(10, horizon=2, refresh=False)
+    except Exception:
+        traceback.print_exc()
+    return status
 
 
 @app.function(**BASE)
-def dry_run_remote(cutoff: int = 10, replay: str = ''):
-    return _run(cutoff, dry_run=True, replay=replay or None)
+def dry_run_remote(cutoff: int = 10, replay: str = '', horizon: int = 1):
+    return _run(cutoff, dry_run=True, replay=replay or None, horizon=horizon)
 
 
 @app.local_entrypoint()
-def dry_run(cutoff: int = 10, replay: str = ''):
-    print(dry_run_remote.remote(cutoff, replay))
+def dry_run(cutoff: int = 10, replay: str = '', horizon: int = 1):
+    print(dry_run_remote.remote(cutoff, replay, horizon))

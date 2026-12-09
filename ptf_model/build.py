@@ -53,13 +53,13 @@ def product_vintages(product):
     return df
 
 
-def at_cutoff(vint, cutoff_hour):
+def at_cutoff(vint, cutoff_hour, horizon=1):
     """For every target hour, the value from the latest issue made before its cut-off.
 
-    The cut-off of a target hour on day D is D-1 at cutoff_hour. Returns
+    The cut-off of a target hour on day D is D-horizon at cutoff_hour. Returns
     [target, value, p10, p90, age_h] where age_h is how old that issue was at the cut-off.
     """
-    cutoff = vint['target'].dt.normalize() - pd.Timedelta(days=1) + pd.Timedelta(hours=cutoff_hour)
+    cutoff = vint['target'].dt.normalize() - pd.Timedelta(days=horizon) + pd.Timedelta(hours=cutoff_hour)
     ok = vint[vint['issue'] <= cutoff].copy()
     ok['cutoff'] = cutoff[vint['issue'] <= cutoff]
     ok = ok.sort_values(['target', 'issue']).drop_duplicates('target', keep='last')
@@ -67,11 +67,11 @@ def at_cutoff(vint, cutoff_hour):
     return ok[['target', 'value', 'p10', 'p90', 'age_h']].rename(columns={'target': 'time'})
 
 
-def forecast_inputs(cutoff_hour):
+def forecast_inputs(cutoff_hour, horizon=1):
     """Hourly table of every Meteologica input as known at the cut-off."""
     out = None
     for product in XTRADERS_CONTENTS:
-        v = at_cutoff(product_vintages(product), cutoff_hour)
+        v = at_cutoff(product_vintages(product), cutoff_hour, horizon)
         cols = {'value': product, 'age_h': f'{product}_age_h'}
         keep = ['time', 'value', 'age_h']
         if v['p10'].notna().any():
@@ -126,11 +126,13 @@ def cap_series(times):
 
 # --- price and fuel history ---------------------------------------------------------
 
-def price_history(ptf):
+def price_history(ptf, horizon=1):
     """Lagged PTF features. At D-1 10:00 the PTF of D-1 is known (published D-2 ~14:00).
 
     The hourly index runs two days past the last published price, so the day being
-    forecast (whose own price is not known yet) still gets its lags.
+    forecast (whose own price is not known yet) still gets its lags. For horizon 2
+    (made at D-2 10:00, when D-1's price is not out yet) every feature moves back a
+    further day: 'ptf_lag24' is then the price 48 hours earlier, 'd1_*' describe D-2.
     """
     p = ptf.set_index('time')['ptf'].asfreq('h')
     p = p.reindex(pd.date_range(p.index.min(), p.index.max().normalize() + pd.Timedelta(days=3), freq='h',
@@ -159,6 +161,8 @@ def price_history(ptf):
     same_hour_week = p.groupby(p.index.hour).transform(lambda s: s.shift(1).rolling(7, min_periods=5).mean())
     out['ptf_hour_w1_mean'] = same_hour_week
     out['ptf_hour_w1_mean_rel'] = same_hour_week / cap
+    if horizon > 1:
+        out = out.shift(24 * (horizon - 1))
     return out.reset_index(names='time')
 
 
@@ -169,34 +173,41 @@ def _attach_to_later_day(daily, days):
     return daily
 
 
-def fuel(grf, ptf):
-    """Gas cost from the gas reference price of D-3, and USD/TRY from D-1's PTF prices.
+def fuel(grf, ptf, horizon=1):
+    """Gas cost from the gas reference price of D-3, and USD/TRY from D-1's PTF prices
+    (one day earlier for each further day of horizon).
 
     The reference price of gas day X was seen published by 11:10 on X+1, so at
     the D-1 10:00 cut-off the price for D-2 may not be out yet; D-3 always is.
     """
     g = grf.set_index('day')[['grf_tl', 'grf_usd_mmbtu']]
     g['gas_cost'] = g['grf_tl'] / GAS_MWH_PER_1000SM3 / CCGT_EFFICIENCY
-    g = _attach_to_later_day(g[['gas_cost', 'grf_usd_mmbtu']], 3)
+    g = _attach_to_later_day(g[['gas_cost', 'grf_usd_mmbtu']], 2 + horizon)
     p = ptf[(ptf['ptf'] > 10) & (ptf['ptf_usd'] > 0)]
     fx = (p['ptf'] / p['ptf_usd']).groupby(p['time'].dt.normalize()).median()
-    fx = _attach_to_later_day(fx.rename('usd_try'), 1)
+    fx = _attach_to_later_day(fx.rename('usd_try'), horizon)
     return g.join(fx, how='outer').reset_index(names='day')
 
 
 # --- assembly -----------------------------------------------------------------------
 
-def build(cutoff_hour, as_of_day=None):
-    """The feature table. as_of_day: drop every price from that day on, as the live
-    job sees them on the morning before it (also keeps replays honest)."""
+def features_path(cutoff_hour, horizon=1):
+    return DATA / (f'features_c{cutoff_hour:02d}.parquet' if horizon == 1
+                   else f'features_h{horizon}_c{cutoff_hour:02d}.parquet')
+
+
+def build(cutoff_hour, as_of_day=None, horizon=1):
+    """The feature table for forecasts made `horizon` days ahead. as_of_day: the day
+    being forecast; drops every price not yet published at its cut-off, as the live
+    job sees them (also keeps replays honest)."""
     ptf = pd.read_parquet(DATA / 'ptf.parquet')
     grf = pd.read_parquet(DATA / 'grf.parquet')
     if as_of_day is not None:
         d = pd.Timestamp(as_of_day)
-        ptf = ptf[ptf['time'] < d]
-        grf = grf[grf['day'] < d - pd.Timedelta(days=1)]
+        ptf = ptf[ptf['time'] < d - pd.Timedelta(days=horizon - 1)]
+        grf = grf[grf['day'] < d - pd.Timedelta(days=horizon)]
 
-    fc = forecast_inputs(cutoff_hour)
+    fc = forecast_inputs(cutoff_hour, horizon)
     df = fc.merge(ptf[['time', 'ptf']], on='time', how='left')
     df = df[df['time'] >= '2023-01-01'].reset_index(drop=True)
 
@@ -223,9 +234,9 @@ def build(cutoff_hour, as_of_day=None):
 
     df = df.merge(calendar(df['time']), on='time', how='left')
     df['cap'] = cap_series(df['time']).values
-    df = df.merge(price_history(ptf), on='time', how='left')
+    df = df.merge(price_history(ptf, horizon), on='time', how='left')
     df['day'] = day
-    df = df.merge(fuel(grf, ptf), on='day', how='left')
+    df = df.merge(fuel(grf, ptf, horizon), on='day', how='left')
     df['gas_cost_rel'] = df['gas_cost'] / df['cap']
     df['price_meteo_rel'] = df['price_meteo'] / df['cap']
     df['ptf_rel'] = df['ptf'] / df['cap']
@@ -233,15 +244,20 @@ def build(cutoff_hour, as_of_day=None):
     return df
 
 
-def main():
-    for c in CUTOFF_HOURS:
-        df = build(c)
-        path = DATA / f'features_c{c:02d}.parquet'
+def main(horizon=1, cutoffs=CUTOFF_HOURS):
+    for c in cutoffs:
+        df = build(c, horizon=horizon)
+        path = features_path(c, horizon)
         df.to_parquet(path, index=False)
         stale = (df['input_age_max_h'] > 30).mean() * 100
-        print(f'cut-off {c:02d}:00 -> {path.name}: {len(df)} rows, {df.shape[1]} columns, '
+        print(f'D+{horizon} cut-off {c:02d}:00 -> {path.name}: {len(df)} rows, {df.shape[1]} columns, '
               f'{df.time.min()} .. {df.time.max()}, {stale:.1f}% rows with an input older than 30 h')
 
 
 if __name__ == '__main__':
-    main()
+    import argparse
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--horizon', type=int, default=1, choices=(1, 2))
+    ap.add_argument('--cutoff', type=int, choices=CUTOFF_HOURS, help='only this cut-off (default: all)')
+    a = ap.parse_args()
+    main(a.horizon, (a.cutoff,) if a.cutoff else CUTOFF_HOURS)

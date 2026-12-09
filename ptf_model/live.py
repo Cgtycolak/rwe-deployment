@@ -1,4 +1,4 @@
-"""The daily shadow run: refresh inputs, retrain, forecast D+1, store.
+"""The daily shadow run: refresh inputs, retrain, forecast D+1 (or D+2), store.
 
 Scheduled on Modal (modal_app.py) shortly before 07:00 and 10:00 Istanbul time.
 Each run:
@@ -6,12 +6,18 @@ Each run:
    and previous month archives when Meteologica has them;
 2. refreshes recent PTF and gas reference prices from EPIAS;
 3. rebuilds the feature table for its cut-off and retrains both models on every
-   finished day (the main model with Meteologica's price forecast, and the
-   standalone fallback without it);
+   day whose price was out (the main model with Meteologica's price forecast, and
+   the standalone fallback without it);
 4. widens or narrows the P10/P90 band by the misses of the last 28 days;
-5. inserts the 24 hours of D+1 for both models, never overwriting earlier rows.
+5. inserts the 24 hours of the delivery day for both models, never overwriting
+   earlier rows.
 
-    python -m ptf_model.live --cutoff 10 --dry-run     # everything except the DB writes
+The 10:00 job then forecasts D+2 from the inputs it has just fetched (horizon=2,
+refresh=False): D-1's price is not out yet, so it trains up to D-2 and its own
+models and tables (store.TABLES) are kept apart from D+1's.
+
+    python -m ptf_model.live --cutoff 10 --dry-run               # everything except the DB writes
+    python -m ptf_model.live --cutoff 10 --horizon 2 --replay 2026-11-30
 """
 import argparse
 import os
@@ -30,11 +36,13 @@ from ptf_model.backtest import CALIBRATION_DAYS, calibrate
 from ptf_model.model import PtfModel, Variant
 from ptf_model.settings import LIVE_ISSUES, UTC_OFFSET_HOURS, VINTAGES, XTRADERS_CONTENTS
 
-MODEL_VERSION = 'v1-2026-12'
+MODEL_VERSION = {1: 'v1-2026-12', 2: 'v1-d2-2026-12'}
+# Per horizon: chosen on the Jun-Aug 2026 validation window, passed the Sep-Nov 2026 gate
 MODELS = {
-    # Chosen on the Jun-Aug 2026 validation window, passed the Sep-Nov 2026 gate
-    'main': Variant(scale='rel', meteo=True, half_life=120.0, point='avg'),
-    'no_meteo': Variant(scale='rel', meteo=False, half_life=60.0, point='lgb'),
+    1: {'main': Variant(scale='rel', meteo=True, half_life=120.0, point='avg'),
+        'no_meteo': Variant(scale='rel', meteo=False, half_life=60.0, point='lgb')},
+    2: {'main': Variant(scale='rel', meteo=True, half_life=120.0, point='avg'),
+        'no_meteo': Variant(scale='tl', meteo=False, half_life=120.0, point='lgb')},
 }
 CORE_INPUTS = ['demand', 'wind', 'pv_licensed', 'pv_unlicensed', 'hydro_dam', 'hydro_ror']
 # An input older than this at the cut-off marks the forecast as degraded
@@ -82,13 +90,14 @@ def refresh_meteologica(log):
                 xtraders.read_archive(blob).to_parquet(cache, index=False)
 
 
-def ours_present(day):
+def ours_present(day, horizon=1):
     """Whether "Our model" had already stored its forecast for `day` (fairness check)."""
     try:
         from sqlalchemy import text
         eng = sources_supabase_engine()
+        ours_table = sources.BENCHMARK_TABLES[horizon][0]
         with eng.connect() as c:
-            n = c.execute(text('SELECT count(*) FROM public.model_forecast_ptf WHERE date >= :a AND date < :b'),
+            n = c.execute(text(f'SELECT count(*) FROM {ours_table} WHERE date >= :a AND date < :b'),
                           {'a': day, 'b': day + timedelta(days=1)}).scalar()
         eng.dispose()
         return n >= 24
@@ -104,24 +113,28 @@ def sources_supabase_engine():
                          connect_args={'options': '-c default_transaction_read_only=on', 'connect_timeout': 15})
 
 
-def forecast(df, day, eng=None):
-    """Train both models on finished days and forecast `day`. Returns {model: DataFrame}."""
+def forecast(df, day, eng=None, horizon=1):
+    """Train both models on the days whose price was out and forecast `day`.
+
+    Same split as backtest.walk_forward. Returns {model: DataFrame}.
+    """
     day = pd.Timestamp(day)
-    train = df[(df['day'] < day) & df['ptf'].notna() & (df['day'] >= '2023-01-08')]
+    known = day - timedelta(days=horizon - 1)
+    train = df[(df['day'] < known) & df['ptf'].notna() & (df['day'] >= '2023-01-08')]
     rows = df[df['day'] == day]
     if len(rows) != 24:
         raise RuntimeError(f'{len(rows)} feature rows for {day}, expected 24')
     out = {}
-    for name, v in MODELS.items():
+    for name, v in MODELS[horizon].items():
         p = PtfModel(v).fit(train, pd.Timestamp(day)).predict(rows)
         p['time'] = rows['time'].to_numpy()
         raw = p[['time', 'p10', 'p50', 'p90']].copy()
         if eng is not None:
-            past = store.past_forecasts(eng, name, day - timedelta(days=CALIBRATION_DAYS), day)
+            past = store.past_forecasts(eng, name, known - timedelta(days=CALIBRATION_DAYS), day, horizon)
             both = pd.concat([past, raw], ignore_index=True)
         else:
             both = raw
-        cal = calibrate(both, df)
+        cal = calibrate(both, df, horizon=horizon)
         cal = cal[cal['time'].isin(raw['time'])].reset_index(drop=True)
         cal['p10_raw'] = raw['p10'].to_numpy()
         cal['p90_raw'] = raw['p90'].to_numpy()
@@ -148,26 +161,27 @@ def input_health(rows):
     return bool(notes), notes, meteo_ok, age_max
 
 
-def run(cutoff_hour, dry_run=False, replay_day=None):
-    """Forecast tomorrow. replay_day (dry runs only) forecasts a past day as of its cut-off."""
+def run(cutoff_hour, dry_run=False, replay_day=None, horizon=1, refresh=True):
+    """Forecast `horizon` days ahead. replay_day (dry runs only) forecasts a past day as of
+    its cut-off. refresh=False reuses the inputs an earlier run of the same job fetched."""
     started = istanbul_now()
-    day = replay_day or started.date() + timedelta(days=1)
+    day = replay_day or started.date() + timedelta(days=horizon)
     t0 = time.time()
     notes = []
     eng = None if dry_run else store.engine()
     if eng is not None:
-        store.ensure_tables(eng)
+        store.ensure_tables(eng, horizon)
     status, official, age_max, present = 'failed', None, None, None
     try:
-        if replay_day is None:
+        if replay_day is None and refresh:
             refresh_meteologica(notes)
             sources.refresh_recent()
-        present = ours_present(day)
-        df = build.build(cutoff_hour, as_of_day=day)
+        present = ours_present(day, horizon)
+        df = build.build(cutoff_hour, as_of_day=day, horizon=horizon)
         rows = df[df['day'] == pd.Timestamp(day)]
         degraded, health, meteo_ok, age_max = input_health(rows)
         notes += health
-        preds = forecast(df, day, eng)
+        preds = forecast(df, day, eng, horizon)
         official = 'main' if meteo_ok else 'no_meteo'
         status = 'dry_run' if dry_run else ('degraded' if degraded else 'ok')
         records = []
@@ -178,12 +192,12 @@ def run(cutoff_hour, dry_run=False, replay_day=None):
                     'official': name == official, 'issue_time': started,
                     'p10': float(r.p10), 'p50': float(r.p50), 'p90': float(r.p90),
                     'p10_raw': float(r.p10_raw), 'p90_raw': float(r.p90_raw),
-                    'degraded': degraded, 'source': 'live', 'model_version': MODEL_VERSION})
+                    'degraded': degraded, 'source': 'live', 'model_version': MODEL_VERSION[horizon]})
         if dry_run:
             show = preds[official][['time', 'p10', 'p50', 'p90']].round(0)
             print(show.to_string(index=False))
         else:
-            written = store.insert_forecasts(eng, records)
+            written = store.insert_forecasts(eng, records, horizon)
             notes.append(f'{written} rows written')
     except Exception:
         notes.append(traceback.format_exc(limit=5))
@@ -192,20 +206,23 @@ def run(cutoff_hour, dry_run=False, replay_day=None):
         summary = dict(started_at=started, delivery_day=day, cutoff_hour=cutoff_hour, status=status,
                        official_model=official, notes='; '.join(notes)[:4000], input_age_max_h=age_max,
                        ours_present=present, duration_s=round(time.time() - t0, 1))
-        print(summary, flush=True)
+        print({'horizon': horizon, **summary}, flush=True)
         if eng is not None:
-            store.log_run(eng, **summary)
+            store.log_run(eng, horizon, **summary)
     return status
 
 
 if __name__ == '__main__':
     ap = argparse.ArgumentParser()
     ap.add_argument('--cutoff', type=int, choices=[7, 10], required=True)
+    ap.add_argument('--horizon', type=int, choices=[1, 2], default=1)
     ap.add_argument('--dry-run', action='store_true')
     ap.add_argument('--replay', help='YYYY-MM-DD: forecast this past day as of its cut-off (implies --dry-run)')
     args = ap.parse_args()
+    if args.horizon == 2 and args.cutoff != 10:
+        ap.error('D+2 is forecast only at the 10:00 cut-off')
     from dotenv import load_dotenv
     from ptf_model.settings import ENV_FILE
     load_dotenv(ENV_FILE)
     replay = date.fromisoformat(args.replay) if args.replay else None
-    run(args.cutoff, dry_run=args.dry_run or replay is not None, replay_day=replay)
+    run(args.cutoff, dry_run=args.dry_run or replay is not None, replay_day=replay, horizon=args.horizon)
