@@ -17,7 +17,7 @@
             <a class="back-link" href="{{ url_for('pages.index') }}">Back to the dashboard</a>
             <h2>PTF model: shadow scoreboard</h2>
             <p>The new PTF model's official forecasts, for tomorrow (D+1, made at 10:00) and the day after
-               (D+2, made at 14:00 once tomorrow's price is out), next to the dashboard's other forecasts for
+               (D+2, made at about 13:20 once tomorrow's price is out), next to the dashboard's other forecasts for
                the same day, "Our model" and Meteologica, all scored the same way on the hours they all have.
                Its forecasts are not used anywhere else on the dashboard until the promotion rule is met.</p>
         </header>
@@ -59,8 +59,8 @@
                5 December 2026; the 4 December forecast was issued with a since-fixed input bug.</p>
             <p class="shadow-rule" data-horizon="2" hidden>Over 28 live days: the lowest WMAPE of all the
                D+2 forecasts, and the closest forecast on more of those days than any other. The scored D+2
-               forecast is the 14:00 one, made after the day-ahead auction so it knows the next day's price.
-               Scored from 11 December 2026.</p>
+               forecast uses the inputs issued before 13:00 and the next day's price from the day-ahead
+               auction (out by about 13:15). Scored from 12 December 2026.</p>
             <dl class="stat-row" id="shadow-stats"></dl>
         </section>
 

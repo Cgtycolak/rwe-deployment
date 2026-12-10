@@ -41,8 +41,8 @@ def load(cutoff=OFFICIAL_CUTOFF, horizon=1):
 
 def walk_forward(df, variant, start, end, retrain_every=1, quantiles=(0.1, 0.5, 0.9), lag=1):
     """Forecast days start..end. A day D trains on the days whose price was out at its
-    cut-off, up to D-`lag` (settings.price_lag): D-1 for D+1, and for D+2 at 14:00;
-    D-2 for D+2 at 10:00."""
+    cut-off, up to D-`lag` (settings.price_lag): D-1 for D+1, and for D+2 at 13:00 or
+    14:00; D-2 for D+2 at 10:00."""
     days = pd.date_range(start, end, freq='D')
     preds = []
     for i in range(0, len(days), retrain_every):
@@ -250,8 +250,8 @@ if __name__ == '__main__':
     ap = argparse.ArgumentParser()
     ap.add_argument('cmd', choices=['sweep', 'gate', 'safety'])
     ap.add_argument('--horizon', type=int, default=1, choices=(1, 2))
-    ap.add_argument('--cutoff', type=int, default=OFFICIAL_CUTOFF, choices=(10, 14),
-                    help='D+2 runs at 14:00 (settings.D2_CUTOFF); 10 is the earlier D+2 setup')
+    ap.add_argument('--cutoff', type=int, default=OFFICIAL_CUTOFF, choices=(10, 13, 14),
+                    help='D+2 runs at 13:00 (settings.D2_CUTOFF); 10 and 14 are earlier D+2 setups')
     args = ap.parse_args()
     setup = (args.horizon, args.cutoff)
     price_lag(*setup)   # refuses a setup that would know its own price

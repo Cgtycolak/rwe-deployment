@@ -20,6 +20,9 @@ from ptf_model.settings import DATA, ENV_FILE
 
 EPIAS = 'https://seffaflik.epias.com.tr/'
 MCP = EPIAS + 'electricity-service/v1/markets/dam/data/mcp'
+# The day-ahead auction's price before EPIAS makes it final: out by about 13:15 instead of
+# about 14:00, in TL only, one day per request
+INTERIM_MCP = EPIAS + 'electricity-service/v1/markets/dam/data/interim-mcp'
 GRF = EPIAS + 'natural-gas-service/v1/markets/sgp/data/daily-reference-price'
 START = date(2022, 12, 1)
 
@@ -72,6 +75,22 @@ def fetch_ptf(session, start=START, end=None):
     df = pd.DataFrame(_fetch(session, MCP, start, end))
     df['time'] = _local(df['date'])
     df = df.rename(columns={'price': 'ptf', 'priceUsd': 'ptf_usd'})[['time', 'ptf', 'ptf_usd']]
+    return df.drop_duplicates('time').sort_values('time').reset_index(drop=True)
+
+
+def fetch_interim_ptf(session, day):
+    """The interim PTF of one day, as fetch_ptf's columns; ptf_usd stays empty, so
+    build.fuel() never takes USD/TRY from it (settings.fx_lag)."""
+    stamp = f'{day}T00:00:00+03:00'
+    r = session.post(INTERIM_MCP, json={'startDate': stamp, 'endDate': stamp}, timeout=60)
+    r.raise_for_status()
+    items = r.json().get('items', [])
+    if not items:
+        return pd.DataFrame({'time': pd.Series(dtype='datetime64[ns]'), 'ptf': pd.Series(dtype=float),
+                             'ptf_usd': pd.Series(dtype=float)})
+    df = pd.DataFrame(items)
+    df['time'] = _local(df['date'])
+    df = df.rename(columns={'marketTradePrice': 'ptf'}).assign(ptf_usd=float('nan'))[['time', 'ptf', 'ptf_usd']]
     return df.drop_duplicates('time').sort_values('time').reset_index(drop=True)
 
 

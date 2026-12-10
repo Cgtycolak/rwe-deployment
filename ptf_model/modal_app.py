@@ -1,13 +1,14 @@
 """Modal deployment of the shadow PTF job. Runs on Modal, not on Render.
 
-Three scheduled runs a day, shortly before each cut-off, so every input they fetch
-was issued before it: 06:50 (D+1, cut-off 07:00), 09:50 (D+1, cut-off 10:00, the
-official D+1 forecast) and 13:58 (D+2, cut-off 14:00, after the day-ahead auction;
-it waits for D-1's price). Each run takes a minute or two.
+Scheduled runs, shortly before each cut-off, so every input they fetch was issued
+before it: 06:50 (D+1, cut-off 07:00) and 09:50 (D+1, cut-off 10:00, the official D+1
+forecast). D+2 has a 13:00 cut-off: Meteologica's issues are saved at 12:58 on a small
+container, and the forecast runs at 13:15, once the day-ahead auction's price of D-1
+is out (live.wait_for_ptf). Each run takes a minute or two.
 
     modal deploy -m ptf_model.modal_app                     # from the repo root, ptf_model venv
     modal run -m ptf_model.modal_app::dry_run               # tomorrow, no DB writes
-    modal run -m ptf_model.modal_app::dry_run --horizon 2   # the day after tomorrow (cut-off 14:00)
+    modal run -m ptf_model.modal_app::dry_run --horizon 2   # the day after tomorrow (cut-off 13:00)
     modal run -m ptf_model.modal_app::dry_run --replay 2026-11-30
 
 Needs the Modal secret `rwe-ptf-model` (XTRADERS_USERNAME/PASSWORD, USERNAME/PASSWORD
@@ -69,13 +70,29 @@ def run_1000():
     return _run(10)
 
 
-# D+2, after the day-ahead auction. It fetches Meteologica's issues just before the 14:00
-# cut-off, then waits for D-1's price to reach EPIAS's transparency service (about 14:00
-# on 2026-12-09), for up to 40 minutes, hence the longer timeout. One CPU: Modal bills
-# the reserved cores while it waits, and two would only save some seconds of training.
-@app.function(schedule=modal.Cron('58 13 * * *', timezone='Europe/Istanbul'),
+# D+2. Meteologica issues demand, wind, solar and hydro forecasts again at about 13:15, so
+# the issues from before the 13:00 cut-off are saved just before it, on the smallest
+# container (only the latest issues, no month archives).
+@app.function(schedule=modal.Cron('58 12 * * *', timezone='Europe/Istanbul'),
+              **dict(RUN, cpu=0.125, memory=1024, timeout=600))
+def issues_1300():
+    from ptf_model import live
+    volume.reload()
+    notes = []
+    try:
+        live.refresh_meteologica(notes, archives=False)
+    finally:
+        volume.commit()
+    print(notes or 'latest issues saved', flush=True)
+    return notes
+
+
+# The forecast runs once D-1's price is out as EPIAS's interim PTF (by about 13:15) and
+# waits for it for up to 40 minutes if it is late, hence the longer timeout. One CPU:
+# Modal bills the reserved cores while it waits, and two would only save seconds.
+@app.function(schedule=modal.Cron('15 13 * * *', timezone='Europe/Istanbul'),
               **dict(RUN, timeout=3600, cpu=1.0))
-def run_1400():
+def run_1300():
     return _run(D2_CUTOFF, horizon=2)
 
 

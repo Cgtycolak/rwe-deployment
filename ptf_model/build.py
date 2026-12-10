@@ -17,7 +17,8 @@ import pandas as pd
 if __package__ in (None, ''):
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from ptf_model.settings import (CCGT_EFFICIENCY, CUTOFF_HOURS, D2_CUTOFF, DATA, GAS_MWH_PER_1000SM3, LIVE_ISSUES,
-                                PRICE_CAPS, RAW_XTRADERS, UTC_OFFSET_HOURS, VINTAGES, XTRADERS_CONTENTS, price_lag)
+                                PRICE_CAPS, RAW_XTRADERS, UTC_OFFSET_HOURS, VINTAGES, XTRADERS_CONTENTS, fx_lag,
+                                price_lag)
 from ptf_model.xtraders import read_archive
 
 
@@ -176,7 +177,8 @@ def _attach_to_later_day(daily, days):
 
 def fuel(grf, ptf, horizon=1, lag=None):
     """Gas cost from the gas reference price of D-3 (one day earlier for each further
-    day of horizon), and USD/TRY from the last published PTF day (D-`lag`).
+    day of horizon), and USD/TRY from the last PTF day whose USD price is out
+    (D-`lag`, settings.fx_lag()).
 
     The reference price of gas day X was seen published by 11:10 on X+1, so at
     the D-1 10:00 cut-off the price for D-2 may not be out yet; D-3 always is.
@@ -239,7 +241,7 @@ def build(cutoff_hour, as_of_day=None, horizon=1):
     df['cap'] = cap_series(df['time']).values
     df = df.merge(price_history(ptf, known_lag), on='time', how='left')
     df['day'] = day
-    df = df.merge(fuel(grf, ptf, horizon, known_lag), on='day', how='left')
+    df = df.merge(fuel(grf, ptf, horizon, fx_lag(horizon, cutoff_hour)), on='day', how='left')
     df['gas_cost_rel'] = df['gas_cost'] / df['cap']
     df['price_meteo_rel'] = df['price_meteo'] / df['cap']
     df['ptf_rel'] = df['ptf'] / df['cap']
@@ -261,6 +263,7 @@ if __name__ == '__main__':
     import argparse
     ap = argparse.ArgumentParser()
     ap.add_argument('--horizon', type=int, default=1, choices=(1, 2))
-    ap.add_argument('--cutoff', type=int, choices=CUTOFF_HOURS + (D2_CUTOFF,), help='only this cut-off (default: all)')
+    ap.add_argument('--cutoff', type=int, choices=CUTOFF_HOURS + (D2_CUTOFF, 14),
+                    help='only this cut-off (default: all); D+2 runs at 13:00, 14 was its setup on 2026-12-09')
     a = ap.parse_args()
     main(a.horizon, (a.cutoff,) if a.cutoff else CUTOFF_HOURS)

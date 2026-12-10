@@ -104,7 +104,8 @@ def log_run(eng, horizon=1, **run):
 def past_forecasts(eng, model, start, end, horizon=1, cutoff_hour=10):
     """Stored forecasts of one model at one cut-off for delivery hours in [start, end).
 
-    D+1 calibrates on its 10:00 forecasts, also for the 07:00 run; D+2 on its 14:00 ones.
+    D+1 calibrates on its 10:00 forecasts, also for the 07:00 run; D+2 on those of its run's
+    own cut-off (13:00, settings.D2_CUTOFF).
     """
     cutoff_hour = 10 if horizon == 1 else cutoff_hour
     with eng.connect() as c:

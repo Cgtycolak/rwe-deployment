@@ -12,14 +12,15 @@ Each run:
 5. inserts the 24 hours of the delivery day for both models, never overwriting
    earlier rows.
 
-D+2 runs at 13:58 (cut-off 14:00, settings.D2_CUTOFF), after the day-ahead auction,
-so it knows the same prices as D+1 does at 10:00. The auction result is announced by
-about 13:15, but EPIAS's transparency service, which this job reads, showed D-1's
-price only at about 14:00 on 2026-12-09; so after fetching Meteologica's issues the
-run checks for it every minute for up to 40 minutes. D+2 has its own models and tables (store.TABLES), kept apart from D+1's.
+D+2 has a 13:00 cut-off (settings.D2_CUTOFF): Meteologica's issues are saved at 12:58
+(modal_app.issues_1300), and the run at 13:15 takes D-1's price from the day-ahead
+auction, which EPIAS publishes as the interim PTF by about 13:15 (final at about
+14:00), so it knows the same TL prices as D+1 does at 10:00. If neither is out yet, it
+checks every minute for up to 40 minutes. D+2 has its own models and tables
+(store.TABLES), kept apart from D+1's.
 
     python -m ptf_model.live --cutoff 10 --dry-run               # everything except the DB writes
-    python -m ptf_model.live --cutoff 14 --horizon 2 --replay 2026-11-30
+    python -m ptf_model.live --cutoff 13 --horizon 2 --replay 2026-11-30
 """
 import argparse
 import os
@@ -38,17 +39,18 @@ from ptf_model.backtest import CALIBRATION_DAYS, calibrate
 from ptf_model.model import PtfModel, Variant
 from ptf_model.settings import D2_CUTOFF, LIVE_ISSUES, UTC_OFFSET_HOURS, VINTAGES, XTRADERS_CONTENTS, price_lag
 
-# 'v1-d2-2026-12' was D+2 at the 10:00 cut-off (one forecast, for 2026-12-11)
-MODEL_VERSION = {1: 'v1-2026-12', 2: 'v2-d2-c14-2026-12'}
+# 'v1-d2-2026-12' was D+2 at the 10:00 cut-off and 'v2-d2-c14-2026-12' at 14:00 (one
+# forecast each, for 2026-12-11)
+MODEL_VERSION = {1: 'v1-2026-12', 2: 'v3-d2-c13-2026-12'}
 # Wait for D-1's price this long when a cut-off after the auction finds it missing
 PTF_WAIT_TRIES, PTF_WAIT_S = 40, 60
 # Per horizon: chosen on the Jun-Aug 2026 validation window, passed the Sep-Nov 2026 gate
-# (D+2 at its 14:00 cut-off)
+# (D+2 at its 13:00 cut-off)
 MODELS = {
     1: {'main': Variant(scale='rel', meteo=True, half_life=120.0, point='avg'),
         'no_meteo': Variant(scale='rel', meteo=False, half_life=60.0, point='lgb')},
     2: {'main': Variant(scale='rel', meteo=True, half_life=240.0, point='avg'),
-        'no_meteo': Variant(scale='tl', meteo=False, half_life=60.0, point='lgb')},
+        'no_meteo': Variant(scale='tl', meteo=False, half_life=240.0, point='lgb')},
 }
 CORE_INPUTS = ['demand', 'wind', 'pv_licensed', 'pv_unlicensed', 'hydro_dam', 'hydro_ror']
 # An input older than this at the cut-off marks the forecast as degraded
@@ -61,7 +63,7 @@ def istanbul_now():
     return datetime.utcnow() + timedelta(hours=UTC_OFFSET_HOURS)
 
 
-def refresh_meteologica(log):
+def refresh_meteologica(log, archives=True):
     """Save the latest issue of every product; refresh month archives that exist."""
     client = xtraders.Client()
     today = istanbul_now().date()
@@ -76,7 +78,7 @@ def refresh_meteologica(log):
             df.to_parquet(path, index=False)
         except Exception as e:  # one product failing must not stop the run
             log.append(f'{product}: latest issue failed ({e})')
-        for month in (prev, first):
+        for month in (prev, first) if archives else ():
             cache = VINTAGES / str(cid) / f'{month.year}-{month.month:02d}.parquet'
             fetched = datetime.fromtimestamp(cache.stat().st_mtime) if cache.exists() else None
             if month == prev:
@@ -120,16 +122,23 @@ def sources_supabase_engine():
 
 
 def wait_for_ptf(day, notes):
-    """Re-fetch prices until all 24 hours of `day` are published, for up to 40 minutes.
-    One EPIAS login for the whole wait: logging in on every try risks its login limit."""
+    """Re-fetch prices until all 24 hours of `day` are out, final or else interim, for up
+    to 40 minutes. An interim price is saved without its USD price; the next run's
+    refresh replaces it with the final one. One EPIAS login for the whole wait: logging
+    in on every try risks its login limit."""
     from ptf_model.settings import DATA
     session = sources.epias_session()
     for i in range(PTF_WAIT_TRIES + 1):
         recent = sources.fetch_ptf(session, start=date.today() - timedelta(days=2))
+        interim = (recent['time'].dt.normalize() == pd.Timestamp(day)).sum() < 24
+        if interim:
+            recent = pd.concat([recent, sources.fetch_interim_ptf(session, day)], ignore_index=True)
         ptf = sources._merge(DATA / 'ptf.parquet', recent, 'time')
         if (ptf['time'].dt.normalize() == pd.Timestamp(day)).sum() >= 24:
             if i:
                 notes.append(f'waited {i * PTF_WAIT_S // 60} min for the PTF of {day}')
+            if interim:
+                notes.append(f'interim PTF of {day}')
             return True
         if i < PTF_WAIT_TRIES:
             time.sleep(PTF_WAIT_S)

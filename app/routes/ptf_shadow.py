@@ -25,22 +25,22 @@ ptf_shadow_bp = Blueprint('ptf_shadow', __name__)
 
 # Promotion rule, per horizon: over `days` live days, the lowest WMAPE of all forecasts
 # and the closest forecast on more days than any other one. D+2's 28 days were set when
-# it ran at 10:00 (the 14-day rule passed only 55% of backtest windows then; at 14:00 it
-# passes 84% of 14-day and 91% of 28-day windows).
-# `cutoff` is the run that is scored: D+1 at 10:00 on D-1, D+2 at 14:00 on D-2 (after
-# the day-ahead auction, so it knows D-1's price). `start` is the first delivery day
-# scored. The 2026-12-04 D+1 rows were issued with empty price-history inputs (a
-# feature-building bug fixed on 2026-12-03); they stay in the table as issued but are
-# not scored. One D+2 forecast was made at the 10:00 cut-off (for 2026-12-11) before
-# D+2 moved to 14:00; it stays in the table but is not scored either.
+# it ran at 10:00 (the 14-day rule passed only 55% of backtest windows then).
+# `cutoff` is the run that is scored: D+1 at 10:00 on D-1, D+2 at 13:00 on D-2 (it waits
+# for the day-ahead auction's price of D-1, out by about 13:15); `written` is about when
+# that run writes its forecast. `start` is the first delivery day scored. The 2026-12-04
+# D+1 rows were issued with empty price-history inputs (a feature-building bug fixed on
+# 2026-12-03); they stay in the table as issued but are not scored. D+2 forecasts made
+# at the earlier 10:00 and 14:00 cut-offs (for 2026-12-11) stay in the table but are not
+# scored either.
 # Table names are fixed here, never from a request.
 HORIZONS = {
     1: {'forecast': 'ptf_shadow_forecast', 'run': 'ptf_shadow_run',
         'ours': 'public.model_forecast_ptf', 'meteo': 'public.meteologica_forecast',
-        'cutoff': 10, 'days': 14, 'start': pd.Timestamp('2026-12-05')},
+        'cutoff': 10, 'written': '09:55', 'days': 14, 'start': pd.Timestamp('2026-12-05')},
     2: {'forecast': 'ptf_shadow_forecast_d2', 'run': 'ptf_shadow_run_d2',
         'ours': 'public.model_forecast_sfc', 'meteo': 'public."meteologica_forecast_d+2"',
-        'cutoff': 14, 'days': 28, 'start': pd.Timestamp('2026-12-11')},
+        'cutoff': 13, 'written': '13:20', 'days': 28, 'start': pd.Timestamp('2026-12-12')},
 }
 FORECASTS = {'new': 'p50', 'ours': 'ours', 'meteo': 'meteo'}
 
@@ -199,7 +199,7 @@ def data():
             return [None if pd.isna(v) else round(float(v), 2) for v in df[name]]
 
         return jsonify({
-            'horizon': horizon, 'scored_cutoff': h['cutoff'],
+            'horizon': horizon, 'scored_cutoff': h['cutoff'], 'scored_written': h['written'],
             'start': start.strftime('%Y-%m-%d'), 'end': (end - timedelta(days=1)).strftime('%Y-%m-%d'),
             'summary': summary, 'daily': daily, 'promotion': promotion,
             'latest': _latest(h, today, actual, ours, meteo),
