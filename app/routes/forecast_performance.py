@@ -30,8 +30,13 @@ def _parse_dates(df):
     return df
 
 
-def _get_latest_forecast_dt(conn, met_table, model_table):
-    """Return the latest forecast timestamp across the horizon's forecast tables."""
+def _get_latest_evaluation_dt(conn, met_table, model_table):
+    """Return the last hour that has both a realised PTF and a forecast.
+
+    Tomorrow's forecasts are stored before its PTF is published (after the day-ahead
+    auction, about 13:00), so a window ending at the latest forecast would leave its
+    last day without prices and show one day fewer than asked until then.
+    """
     latest_dates = []
     for table in (met_table, model_table):
         try:
@@ -41,7 +46,11 @@ def _get_latest_forecast_dt(conn, met_table, model_table):
         except Exception as e:
             current_app.logger.warning("Failed to query latest date for %s: %s", table, e)
             conn.rollback()
-    return max(latest_dates) if latest_dates else pd.Timestamp.now()
+    candidates = [max(latest_dates)] if latest_dates else []
+    latest_ptf = conn.execute(text("SELECT MAX(date) FROM epias.ptf")).scalar()
+    if latest_ptf is not None:
+        candidates.append(pd.to_datetime(latest_ptf))
+    return min(candidates) if candidates else pd.Timestamp.now()
 
 
 def _load_evaluation_data(engine, forecast_horizon, period_days, start_date, end_date):
@@ -54,8 +63,9 @@ def _load_evaluation_data(engine, forecast_horizon, period_days, start_date, end
             end_dt = pd.to_datetime(end_date)
             period_info = f"{start_date} to {end_date}"
         else:
-            end_dt = _get_latest_forecast_dt(conn, met_table, model_table)
-            start_dt = end_dt - pd.Timedelta(days=period_days)
+            end_dt = _get_latest_evaluation_dt(conn, met_table, model_table)
+            # Both ends are inclusive: period_days whole days of hours up to end_dt
+            start_dt = end_dt - pd.Timedelta(days=period_days) + pd.Timedelta(hours=1)
             period_info = f"Last {period_days} Days"
 
         sq = {"start_dt": start_dt, "end_dt": end_dt}
