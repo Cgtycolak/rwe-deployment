@@ -11,6 +11,109 @@ from ..database.supabase import get_supabase_engine
 forecast_performance_bp = Blueprint('forecast_performance', __name__)
 
 
+def _get_forecast_tables(forecast_horizon):
+    """Return (meteologica_table, model_table) for the requested horizon."""
+    if forecast_horizon.lower() == 'd+2':
+        return 'public."meteologica_forecast_d+2"', 'public.model_forecast_sfc'
+    return 'public.meteologica_forecast', 'public.model_forecast_ptf'
+
+
+def _parse_dates(df):
+    """Normalize the 'date' column to pandas datetime."""
+    if df.empty:
+        return df
+    if not pd.api.types.is_datetime64_any_dtype(df['date']):
+        df['date'] = df['date'].apply(
+            lambda x: str(x).split('+')[0].replace('T', ' ') if isinstance(x, str) else x
+        )
+    df['date'] = pd.to_datetime(df['date'])
+    return df
+
+
+def _get_latest_forecast_dt(conn, met_table, model_table):
+    """Return the latest forecast timestamp across the horizon's forecast tables."""
+    latest_dates = []
+    for table in (met_table, model_table):
+        try:
+            row = conn.execute(text(f"SELECT MAX(date::timestamp) FROM {table}")).scalar()
+            if row is not None:
+                latest_dates.append(pd.to_datetime(row))
+        except Exception as e:
+            current_app.logger.warning("Failed to query latest date for %s: %s", table, e)
+            conn.rollback()
+    return max(latest_dates) if latest_dates else pd.Timestamp.now()
+
+
+def _load_evaluation_data(engine, forecast_horizon, period_days, start_date, end_date):
+    """Resolve date range, fetch PTF + forecast data, and return merged evaluation DataFrame."""
+    met_table, model_table = _get_forecast_tables(forecast_horizon)
+
+    with engine.connect() as conn:
+        if start_date and end_date:
+            start_dt = pd.to_datetime(start_date)
+            end_dt = pd.to_datetime(end_date)
+            period_info = f"{start_date} to {end_date}"
+        else:
+            end_dt = _get_latest_forecast_dt(conn, met_table, model_table)
+            start_dt = end_dt - pd.Timedelta(days=period_days)
+            period_info = f"Last {period_days} Days"
+
+        sq = {"start_dt": start_dt, "end_dt": end_dt}
+
+        ptf_df = pd.read_sql(text(
+            "SELECT date, price AS actual_price FROM epias.ptf"
+            " WHERE date >= :start_dt AND date <= :end_dt"
+        ), con=conn, params=sq)
+
+        if ptf_df.empty:
+            return None, period_info, (jsonify({'error': 'No PTF data available'}), 404)
+
+        meteologica_forecast = pd.read_sql(text(
+            f"SELECT date, min_price AS meteologica_min,"
+            f" avg_price AS meteologica_avg, max_price AS meteologica_max"
+            f" FROM {met_table}"
+            f" WHERE date::timestamp >= :start_dt AND date::timestamp <= :end_dt"
+        ), con=conn, params=sq)
+
+        try:
+            model_forecast = pd.read_sql(text(
+                f"SELECT date, best_price FROM {model_table}"
+                f" WHERE date::timestamp >= :start_dt AND date::timestamp <= :end_dt"
+            ), con=conn, params=sq)
+        except Exception as e:
+            current_app.logger.warning(
+                "Forecast query SELECT date,best_price failed for %r (%s); falling back to SELECT *",
+                model_table, e,
+            )
+            conn.rollback()
+            model_forecast = pd.read_sql(text(
+                f"SELECT * FROM {model_table}"
+                f" WHERE date::timestamp >= :start_dt AND date::timestamp <= :end_dt"
+            ), con=conn, params=sq)
+            price_cols = [c for c in model_forecast.columns
+                          if 'price' in c.lower() or 'forecast' in c.lower()]
+            if price_cols:
+                model_forecast = model_forecast[['date', price_cols[0]]].rename(
+                    columns={price_cols[0]: 'best_price'})
+            else:
+                num_cols = model_forecast.select_dtypes(include=['number']).columns.tolist()
+                if num_cols:
+                    model_forecast = model_forecast[['date', num_cols[0]]].rename(
+                        columns={num_cols[0]: 'best_price'})
+
+    ptf_df = _parse_dates(ptf_df)
+    meteologica_forecast = _parse_dates(meteologica_forecast)
+    model_forecast = _parse_dates(model_forecast)
+
+    ptf_df['actual_price'] = ptf_df['actual_price'].apply(lambda x: 1 if x <= 0 else x)
+
+    price_df = pd.merge(ptf_df, meteologica_forecast, on='date', how='outer').sort_values(by='date')
+    price_df = pd.merge(price_df, model_forecast, on='date', how='left')
+
+    evaluation_df = price_df.dropna(subset=['actual_price']).copy()
+    return evaluation_df, period_info, None
+
+
 @forecast_performance_bp.route('/forecast-performance-data')
 @login_required
 def get_forecast_performance_data():
@@ -20,90 +123,14 @@ def get_forecast_performance_data():
         start_date = request.args.get('start_date')
         end_date = request.args.get('end_date')
         forecast_horizon = request.args.get('horizon', 'd+1')  # Default to D+1, can be 'd+1' or 'd+2'
-        
+
         engine = get_supabase_engine()
+        evaluation_df, period_info, error_resp = _load_evaluation_data(
+            engine, forecast_horizon, period_days, start_date, end_date
+        )
+        if error_resp is not None:
+            return error_resp
 
-        # Resolve date range before querying so we can push it into SQL
-        if start_date and end_date:
-            start_dt = pd.to_datetime(start_date)
-            end_dt   = pd.to_datetime(end_date)
-            period_info = f"{start_date} to {end_date}"
-        else:
-            end_dt   = pd.Timestamp.now()
-            start_dt = end_dt - pd.Timedelta(days=period_days)
-            period_info = f"Last {period_days} Days"
-
-        sq = {"start_dt": start_dt, "end_dt": end_dt}
-
-        if forecast_horizon.lower() == 'd+2':
-            met_table   = 'public."meteologica_forecast_d+2"'
-            model_table = 'public.model_forecast_sfc'
-        else:
-            met_table   = 'public.meteologica_forecast'
-            model_table = 'public.model_forecast_ptf'
-
-        def _parse_dates(df):
-            if not pd.api.types.is_datetime64_any_dtype(df['date']):
-                df['date'] = df['date'].apply(
-                    lambda x: str(x).split('+')[0].replace('T', ' ') if isinstance(x, str) else x
-                )
-            df['date'] = pd.to_datetime(df['date'])
-            return df
-
-        with engine.connect() as conn:
-            ptf_df = pd.read_sql(text(
-                "SELECT date, price AS actual_price FROM epias.ptf"
-                " WHERE date >= :start_dt AND date <= :end_dt"
-            ), con=conn, params=sq)
-
-            if ptf_df.empty:
-                return jsonify({'error': 'No PTF data available'}), 404
-
-            meteologica_forecast = pd.read_sql(text(
-                f"SELECT date, min_price AS meteologica_min,"
-                f" avg_price AS meteologica_avg, max_price AS meteologica_max"
-                f" FROM {met_table}"
-                f" WHERE date::timestamp >= :start_dt AND date::timestamp <= :end_dt"
-            ), con=conn, params=sq)
-
-            try:
-                model_forecast = pd.read_sql(text(
-                    f"SELECT date, best_price FROM {model_table}"
-                    f" WHERE date::timestamp >= :start_dt AND date::timestamp <= :end_dt"
-                ), con=conn, params=sq)
-            except Exception as e:
-                current_app.logger.warning(
-                    "Forecast query SELECT date,best_price failed for %r (%s); falling back to SELECT *",
-                    model_table, e,
-                )
-                conn.rollback()
-                model_forecast = pd.read_sql(text(
-                    f"SELECT * FROM {model_table}"
-                    f" WHERE date::timestamp >= :start_dt AND date::timestamp <= :end_dt"
-                ), con=conn, params=sq)
-                price_cols = [c for c in model_forecast.columns
-                              if 'price' in c.lower() or 'forecast' in c.lower()]
-                if price_cols:
-                    model_forecast = model_forecast[['date', price_cols[0]]].rename(
-                        columns={price_cols[0]: 'best_price'})
-                else:
-                    num_cols = model_forecast.select_dtypes(include=['number']).columns.tolist()
-                    if num_cols:
-                        model_forecast = model_forecast[['date', num_cols[0]]].rename(
-                            columns={num_cols[0]: 'best_price'})
-
-        ptf_df              = _parse_dates(ptf_df)
-        meteologica_forecast = _parse_dates(meteologica_forecast)
-        model_forecast      = _parse_dates(model_forecast) if not model_forecast.empty else model_forecast
-
-        ptf_df['actual_price'] = ptf_df['actual_price'].apply(lambda x: 1 if x <= 0 else x)
-
-        price_df = pd.merge(ptf_df, meteologica_forecast, on='date', how='outer').sort_values(by='date')
-        price_df = pd.merge(price_df, model_forecast, on='date', how='left')
-        
-        # Remove rows with missing actual prices for evaluation
-        evaluation_df = price_df.dropna(subset=['actual_price']).copy()
-        
         if evaluation_df.empty:
             return jsonify({
                 'error': 'No data available with actual prices for evaluation period'
@@ -202,79 +229,11 @@ def download_forecast_performance_excel():
         forecast_horizon = request.args.get('horizon', 'd+1')
         
         engine = get_supabase_engine()
-
-        if start_date and end_date:
-            start_dt = pd.to_datetime(start_date)
-            end_dt   = pd.to_datetime(end_date)
-        else:
-            end_dt   = pd.Timestamp.now()
-            start_dt = end_dt - pd.Timedelta(days=period_days)
-
-        sq = {"start_dt": start_dt, "end_dt": end_dt}
-
-        if forecast_horizon.lower() == 'd+2':
-            met_table   = 'public."meteologica_forecast_d+2"'
-            model_table = 'public.model_forecast_sfc'
-        else:
-            met_table   = 'public.meteologica_forecast'
-            model_table = 'public.model_forecast_ptf'
-
-        def _parse_dates(df):
-            if not df.empty and not pd.api.types.is_datetime64_any_dtype(df['date']):
-                df['date'] = df['date'].apply(
-                    lambda x: str(x).split('+')[0].replace('T', ' ') if isinstance(x, str) else x
-                )
-            if not df.empty:
-                df['date'] = pd.to_datetime(df['date'])
-            return df
-
-        with engine.connect() as conn:
-            ptf_df = pd.read_sql(text(
-                "SELECT date, price AS actual_price FROM epias.ptf"
-                " WHERE date >= :start_dt AND date <= :end_dt"
-            ), con=conn, params=sq)
-
-            if ptf_df.empty:
-                return jsonify({'error': 'No PTF data available'}), 404
-
-            meteologica_forecast = pd.read_sql(text(
-                f"SELECT date, min_price AS meteologica_min,"
-                f" avg_price AS meteologica_avg, max_price AS meteologica_max"
-                f" FROM {met_table} WHERE date::timestamp >= :start_dt AND date::timestamp <= :end_dt"
-            ), con=conn, params=sq)
-
-            try:
-                model_forecast = pd.read_sql(text(
-                    f"SELECT date, best_price FROM {model_table}"
-                    f" WHERE date::timestamp >= :start_dt AND date::timestamp <= :end_dt"
-                ), con=conn, params=sq)
-            except Exception as e:
-                current_app.logger.warning(
-                    "Forecast query SELECT date,best_price failed for %r (%s); falling back to SELECT *",
-                    model_table, e,
-                )
-                conn.rollback()
-                model_forecast = pd.read_sql(text(
-                    f"SELECT * FROM {model_table}"
-                    f" WHERE date::timestamp >= :start_dt AND date::timestamp <= :end_dt"
-                ), con=conn, params=sq)
-                price_cols = [c for c in model_forecast.columns
-                              if 'price' in c.lower() or 'forecast' in c.lower()]
-                if price_cols:
-                    model_forecast = model_forecast[['date', price_cols[0]]].rename(
-                        columns={price_cols[0]: 'best_price'})
-
-        ptf_df              = _parse_dates(ptf_df)
-        meteologica_forecast = _parse_dates(meteologica_forecast)
-        model_forecast      = _parse_dates(model_forecast)
-
-        ptf_df['actual_price'] = ptf_df['actual_price'].apply(lambda x: 1 if x <= 0 else x)
-
-        price_df = pd.merge(ptf_df, meteologica_forecast, on='date', how='outer').sort_values(by='date')
-        price_df = pd.merge(price_df, model_forecast, on='date', how='left')
-
-        # Prepare data for Excel
-        evaluation_df = price_df.dropna(subset=['actual_price']).copy()
+        evaluation_df, _, error_resp = _load_evaluation_data(
+            engine, forecast_horizon, period_days, start_date, end_date
+        )
+        if error_resp is not None:
+            return error_resp
         
         # Create Excel workbook
         wb = Workbook()
